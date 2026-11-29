@@ -1,0 +1,341 @@
+//! Factory recovery and coverage through the public workctl entry point.
+use serde_json::Value;
+use std::path::Path;
+use std::process::{Command, Output};
+
+struct Factory(tempfile::TempDir);
+
+impl Factory {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    fn invoke(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_workctl"))
+            .args(["--json", "factory", "--workspace"])
+            .arg(self.path())
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, args: &[&str]) -> Value {
+        let output = self.invoke(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn fail(&self, args: &[&str], message: &str) {
+        let output = self.invoke(args);
+        assert!(!output.status.success(), "{args:?} should fail");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(
+            result["error"].as_str().unwrap().contains(message),
+            "{result}"
+        );
+    }
+
+    fn start(&self, lane: &str) -> String {
+        self.run(&["begin", lane])["run"].to_string()
+    }
+
+    fn claim(&self, resource: &str) -> String {
+        self.run(&["claim", resource, "worker-a"])["claim"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
+
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(
+            self.path()
+                .join(".artifacts/software-factory/state.sqlite3"),
+        )
+        .unwrap()
+    }
+}
+
+fn lane<'a>(report: &'a Value, key: &str) -> &'a Value {
+    report["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["lane"] == key)
+        .unwrap()
+}
+
+#[test]
+fn a_failed_queue_does_not_hide_an_independent_healthy_empty_queue() {
+    let factory = Factory::new();
+    let bb = factory.start("merge-bitbucket");
+    let gh = factory.start("merge-github");
+    factory.fail(&["finish", &gh, "complete"], "scanned and eligible");
+    factory.run(&["finish", &bb, "failed", "--detail", "Bitbucket HTTP 401"]);
+    factory.run(&[
+        "finish",
+        &gh,
+        "complete",
+        "--scanned",
+        "0",
+        "--eligible",
+        "0",
+    ]);
+    // A retry being in flight must not hide the last failed scan.
+    factory.start("merge-bitbucket");
+    factory
+        .db()
+        .execute("UPDATE installed SET at=unixepoch()-4000", [])
+        .unwrap();
+    let report = factory.run(&["watchdog", "tick"]);
+    assert_eq!(lane(&report, "merge-bitbucket")["coverage"], "failed");
+    assert_eq!(lane(&report, "merge-github")["state"], "healthy");
+    assert_eq!(lane(&report, "review")["state"], "overdue");
+    let retry = factory.start("merge-bitbucket");
+    factory.run(&[
+        "finish",
+        &retry,
+        "complete",
+        "--scanned",
+        "3",
+        "--eligible",
+        "1",
+    ]);
+    assert_eq!(
+        lane(&factory.run(&["status"]), "merge-bitbucket")["state"],
+        "healthy"
+    );
+}
+
+#[test]
+fn competing_writes_and_a_lost_response_reconcile_before_retry() {
+    let factory = Factory::new();
+    let resource = "pr:bitbucket/atlassian/alta/123";
+    let success_count = std::thread::scope(|scope| {
+        let first = scope.spawn(|| factory.invoke(&["claim", resource, "worker-a"]));
+        let second = scope.spawn(|| factory.invoke(&["claim", resource, "worker-b"]));
+        [first.join().unwrap(), second.join().unwrap()]
+            .into_iter()
+            .filter(|output| output.status.success())
+            .map(|output| serde_json::from_slice::<Value>(&output.stdout).unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(success_count.len(), 1);
+    let token = success_count[0]["claim"].as_str().unwrap();
+    factory.fail(
+        &[
+            "prepare",
+            token,
+            "merge",
+            "--expected",
+            "head-a",
+            "--observed",
+            "head-b",
+            "--intent",
+            "Merge a head that changed after review",
+        ],
+        "provider head differs",
+    );
+    let receipt = factory.run(&[
+        "prepare",
+        token,
+        "merge",
+        "--expected",
+        "head-a",
+        "--observed",
+        "head-a",
+        "--intent",
+        "Merge the reviewed head",
+    ])["receipt"]
+        .to_string();
+    // A provider-side effect happened, then the worker lost its response and expired.
+    let provider = factory.path().join("provider-merge");
+    std::fs::write(&provider, "MERGED head-a").unwrap();
+    factory
+        .db()
+        .execute("UPDATE claims SET expires=0", [])
+        .unwrap();
+    factory.fail(&["claim", resource, "recovery"], "reconcile receipt");
+    let pending = factory.run(&["pending", "--resource", resource]);
+    assert_eq!(pending["receipts"][0]["expected"], "head-a");
+    let confirmed = std::fs::read_to_string(provider).unwrap();
+    factory.run(&["resolve", &receipt, "applied", "--evidence", &confirmed]);
+    factory.run(&["resolve", &receipt, "applied", "--evidence", &confirmed]);
+    factory.fail(
+        &["resolve", &receipt, "absent", "--evidence", "other"],
+        "cannot transition",
+    );
+    assert!(factory.run(&["pending"])["receipts"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn rollout_stays_recoverable_after_write_readback_until_observation_or_restore() {
+    let factory = Factory::new();
+    let deadline = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60)
+        .to_string();
+    let prod = factory.claim("switcheroo:alta-service/prod-east/flag/cohort");
+    let prepare = |token| {
+        [
+            "prepare",
+            token,
+            "rollout",
+            "--expected",
+            "rev-1",
+            "--intent",
+            "Restore on synthetic failure",
+            "--before",
+            "disabled",
+            "--after",
+            "enabled",
+            "--approval",
+            "approved-1",
+            "--deadline",
+            &deadline,
+        ]
+    };
+    factory.fail(&prepare(&prod), "outside the scheduled ALTA staging scope");
+    let resource = "switcheroo:alta-service/stg-east/flag/qa-tenant";
+    let token = factory.claim(resource);
+    let receipt = factory.run(&prepare(&token))["receipt"].to_string();
+    factory.run(&[
+        "resolve",
+        &receipt,
+        "applied",
+        "--evidence",
+        "revision rev-1 reads enabled",
+    ]);
+    factory
+        .db()
+        .execute("UPDATE claims SET expires=0", [])
+        .unwrap();
+    factory.fail(&["claim", resource, "another-stage"], "reconcile receipt");
+    let pending = factory.run(&["pending", "--resource", resource]);
+    assert_eq!(pending["receipts"][0]["result"], "observing");
+    assert_eq!(pending["receipts"][0]["prior"], "disabled");
+    factory.fail(
+        &["resolve", &receipt, "reverted", "--evidence", "readback"],
+        "cannot transition",
+    );
+    factory.run(&[
+        "resolve",
+        &receipt,
+        "reverting",
+        "--evidence",
+        "rollback signal exceeded",
+    ]);
+    factory.run(&[
+        "resolve",
+        &receipt,
+        "reverted",
+        "--evidence",
+        "verified disabled",
+    ]);
+    factory.claim(resource);
+}
+
+#[test]
+fn unattended_intake_requires_policy_measurement_and_capacity() {
+    let factory = Factory::new();
+    let candidate = |key| {
+        vec![
+            "admit",
+            key,
+            "--repo",
+            "atlassian/alta",
+            "--source",
+            "ci",
+            "--criterion",
+            "CI rejects the bad behavior",
+            "--owner",
+            "builder",
+            "--next-action",
+            "Reproduce the regression",
+            "--capability",
+            "bitbucket",
+            "--due",
+            "0",
+            "--state",
+            "candidate",
+            "--evidence",
+            "build 123 reproduced on the repository default branch",
+        ]
+    };
+    let measurement = [
+        "--baseline",
+        "normal and failing calls reproduced on main",
+        "--signal",
+        "failure result at the public entry point by result class",
+        "--decision",
+        "bad behavior fails before the fix and succeeds after it",
+    ];
+    assert_eq!(factory.run(&candidate("ci:one"))["decision"], "observe");
+    factory.fail(
+        &[
+            "policy",
+            "atlassian/alta",
+            "enabled",
+            "--sources",
+            "slack,confluence",
+        ],
+        "supply context only",
+    );
+    factory.run(&["policy", "atlassian/alta", "enabled", "--sources", "ci"]);
+    assert_eq!(
+        factory.run(&candidate("ci:one"))["decision"],
+        "needs-measurement"
+    );
+    let uncorroborated = [candidate("ci:one"), measurement.to_vec()].concat();
+    assert_eq!(
+        factory.run(&uncorroborated)["decision"],
+        "needs-corroboration"
+    );
+    let justification = [
+        "--impact",
+        "A regression blocks normal changes from merging",
+        "--corroboration",
+        "Same failure verified on the provider default branch",
+    ];
+    let first = [uncorroborated, justification.to_vec()].concat();
+    assert_eq!(factory.run(&first)["decision"], "admitted");
+    assert_eq!(factory.run(&first)["decision"], "existing");
+    let second = [
+        candidate("ci:two"),
+        measurement.to_vec(),
+        justification.to_vec(),
+    ]
+    .concat();
+    assert_eq!(factory.run(&second)["decision"], "at-capacity");
+    let mut completed = candidate("ci:one");
+    completed[0] = "put";
+    completed[17] = "verified";
+    assert_eq!(factory.run(&completed)["state"], "verified");
+    assert_eq!(factory.run(&second)["decision"], "admitted");
+    let work = factory.run(&["list", "--repo", "atlassian/alta", "--state", "verified"]);
+    assert_eq!(work["items"][0]["baseline"], measurement[1]);
+}
+
+#[test]
+fn watchdog_configuration_is_scoped_to_the_given_workspace() {
+    let factory = Factory::new();
+    let definition = factory.run(&["watchdog", "plist"]);
+    let plist = definition["plist"].as_str().unwrap();
+    assert!(plist.contains(factory.path().canonicalize().unwrap().to_str().unwrap()));
+    assert!(plist.contains("StartInterval"));
+    assert!(plist.contains("<string>--notify</string>"));
+    assert!(!factory.path().join(".artifacts").exists());
+}

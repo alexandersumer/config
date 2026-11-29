@@ -397,6 +397,13 @@ quarantines and revalidates the directory before removal. An uncertain quarantin
 retained for explicit inspection and recorded in history; reconciliation refuses to
 silently delete it. Successful removal verifies filesystem and registration absence.
 
+### Software delivery
+
+`workctl factory --workspace PATH status` reports coverage for the local delivery
+schedules and identifies due work and pending provider actions. See the
+[software factory workflow](software-factory.md) for evidence, claims, and
+watchdog installation.
+
 ### Operation history and focused recovery
 
 Applied cleanup and nonempty reset runs save intent before mutation, then atomically

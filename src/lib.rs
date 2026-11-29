@@ -4,6 +4,7 @@ mod commands;
 mod config_root;
 mod docker;
 mod error;
+mod factory;
 mod git_domain;
 mod history;
 mod install;

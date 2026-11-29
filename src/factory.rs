@@ -1,0 +1,806 @@
+//! Local work and side-effect receipts shared by the Codex delivery schedules.
+
+mod watchdog;
+
+use clap::{Args, Subcommand, ValueEnum};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde_json::{json, Value};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Debug, Args)]
+pub(crate) struct Options {
+    #[arg(long)]
+    workspace: PathBuf,
+    #[command(subcommand)]
+    command: Action,
+}
+
+#[derive(Debug, Subcommand)]
+enum Action {
+    /// Read the shared factory worker instructions.
+    Guide,
+    /// Open a run receipt before inspecting a scheduled queue.
+    Begin { lane: Lane },
+    /// Record the actual coverage and outcome of a queue scan.
+    Finish {
+        run: i64,
+        outcome: Coverage,
+        #[arg(long)]
+        scanned: Option<u32>,
+        #[arg(long)]
+        eligible: Option<u32>,
+        #[arg(long)]
+        detail: Option<String>,
+    },
+    /// Inspect coverage, missed schedules, and overdue work.
+    Status,
+    /// Record or update an observable acceptance criterion.
+    Put(Work),
+    /// Read work records in priority and due order.
+    List {
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        state: Option<State>,
+        #[arg(long)]
+        due: bool,
+        #[arg(long, default_value_t = 50)]
+        limit: u32,
+        #[arg(long, default_value_t = 0)]
+        offset: u32,
+    },
+    /// Configure which input sources may admit work for one repository.
+    Policy {
+        repo: String,
+        mode: Mode,
+        #[arg(long, value_delimiter = ',')]
+        sources: Vec<Source>,
+    },
+    /// Record a candidate and admit it only under the repository's standing policy.
+    Admit(Work),
+    /// Acquire one renewable claim on a PR, chat, or rollout target.
+    Claim {
+        resource: String,
+        worker: String,
+        #[arg(long, default_value_t = 1800, value_parser = clap::value_parser!(u32).range(1..=3600))]
+        seconds: u32,
+    },
+    /// Release a claim with no unresolved action.
+    Release { claim: String },
+    /// Renew a claim held by this worker.
+    Renew {
+        claim: String,
+        #[arg(long, default_value_t = 1800, value_parser = clap::value_parser!(u32).range(1..=3600))]
+        seconds: u32,
+    },
+    /// Persist the exact intent before making a provider write.
+    Prepare {
+        claim: String,
+        action: Effect,
+        #[arg(long)]
+        expected: String,
+        /// Source commit freshly read immediately before a review or merge.
+        #[arg(long)]
+        observed: Option<String>,
+        #[arg(long)]
+        intent: String,
+        #[arg(long)]
+        before: Option<String>,
+        #[arg(long)]
+        after: Option<String>,
+        #[arg(long)]
+        approval: Option<String>,
+        #[arg(long)]
+        deadline: Option<i64>,
+    },
+    /// Read unresolved write receipts, including expired claims.
+    Pending {
+        #[arg(long)]
+        resource: Option<String>,
+    },
+    /// Record a fresh provider readback and resolve an intent.
+    Resolve {
+        receipt: i64,
+        result: Resolution,
+        #[arg(long)]
+        evidence: String,
+    },
+    /// Inspect or install the independent macOS watchdog.
+    Watchdog {
+        #[command(subcommand)]
+        command: watchdog::Action,
+    },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Lane {
+    Resume,
+    Review,
+    MergeBitbucket,
+    MergeGithub,
+    Rollout,
+    Cleanup,
+}
+
+const LANES: [(Lane, i64); 6] = [
+    (Lane::Resume, 1800),
+    (Lane::Review, 900),
+    (Lane::MergeBitbucket, 900),
+    (Lane::MergeGithub, 900),
+    (Lane::Rollout, 1800),
+    (Lane::Cleanup, 3600),
+];
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Coverage {
+    Complete,
+    Partial,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+enum State {
+    Candidate,
+    Ready,
+    Active,
+    Waiting,
+    Blocked,
+    Verified,
+    Canceled,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+enum Source {
+    Explicit,
+    Jira,
+    Ci,
+    Regression,
+    OpenSpec,
+    Slack,
+    Confluence,
+}
+
+impl Source {
+    fn actionable(self) -> bool {
+        matches!(
+            self,
+            Self::Jira | Self::Ci | Self::Regression | Self::OpenSpec
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Mode {
+    Observe,
+    Enabled,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+enum Effect {
+    Dispatch,
+    Push,
+    Comment,
+    Review,
+    Merge,
+    Rollout,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Resolution {
+    Applied,
+    Absent,
+    Unknown,
+    Observed,
+    Reverting,
+    Reverted,
+    Superseded,
+}
+
+#[derive(Debug, Args)]
+struct Work {
+    key: String,
+    #[arg(long)]
+    repo: String,
+    #[arg(long)]
+    source: Source,
+    #[arg(long)]
+    criterion: String,
+    #[arg(long)]
+    owner: String,
+    #[arg(long)]
+    next_action: String,
+    #[arg(long)]
+    capability: String,
+    /// Next check in Unix seconds.
+    #[arg(long)]
+    due: i64,
+    #[arg(long)]
+    state: State,
+    #[arg(long)]
+    evidence: String,
+    /// Reference measurement or a concrete reproduction of the baseline.
+    #[arg(long)]
+    baseline: Option<String>,
+    /// Reusable observable, including scope and measurement window.
+    #[arg(long)]
+    signal: Option<String>,
+    /// Expected behavior and evidence that would stop or reverse the change.
+    #[arg(long)]
+    decision: Option<String>,
+    /// User impact or operational decision justified by this work.
+    #[arg(long)]
+    impact: Option<String>,
+    /// Independent ownership, reproduction, or live evidence confirming the source.
+    #[arg(long)]
+    corroboration: Option<String>,
+}
+
+fn name(value: impl ValueEnum) -> String {
+    value
+        .to_possible_value()
+        .expect("non-skipped enum")
+        .get_name()
+        .into()
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn required(value: &str, limit: usize) -> Result<()> {
+    if value.trim().is_empty() || value.len() > limit || value.chars().any(char::is_control) {
+        return Err("empty, oversized, or invalid record field".into());
+    }
+    Ok(())
+}
+
+fn directory(path: &Path, private: bool) -> Result<()> {
+    match DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || private && metadata.mode() & 0o077 != 0
+        || metadata.mode() & 0o022 != 0
+    {
+        return Err(format!("unsafe factory state directory {}", path.display()).into());
+    }
+    Ok(())
+}
+
+fn open(workspace: &Path, timestamp: i64) -> Result<Connection> {
+    let artifacts = workspace.canonicalize()?.join(".artifacts");
+    directory(&artifacts, false)?;
+    let state = artifacts.join("software-factory");
+    directory(&state, true)?;
+    let db = state.join("state.sqlite3");
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&db)
+    {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let metadata = fs::symlink_metadata(&db)?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+        || metadata.nlink() != 1
+    {
+        return Err("factory database must be a private regular file".into());
+    }
+    let mut conn = Connection::open(db)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
+    if conn.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? != 1 {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        match tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? {
+            0 => {
+                tx.execute_batch(include_str!("factory/schema.sql"))?;
+                tx.execute("INSERT INTO installed VALUES (?1)", [timestamp])?;
+                tx.pragma_update(None, "user_version", 1)?;
+            }
+            1 => {}
+            version => return Err(format!("unsupported factory database version {version}").into()),
+        }
+        tx.commit()?;
+    }
+    Ok(conn)
+}
+
+pub(crate) fn run(options: Options, json_output: bool) -> u8 {
+    if matches!(options.command, Action::Guide) {
+        let guide = include_str!("../docs/software-factory.md");
+        if json_output {
+            return crate::presentation::json(&json!({"guide":guide}));
+        }
+        print!("{guide}");
+        return 0;
+    }
+    match execute(options) {
+        Ok(value) if json_output => crate::presentation::json(&value),
+        Ok(value) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).expect("valid JSON")
+            );
+            0
+        }
+        Err(error) => {
+            let detail = crate::presentation::safe_text(&error.to_string());
+            if json_output {
+                crate::presentation::json(&json!({"schema_version":1,"error":detail}));
+            } else {
+                eprintln!("workctl factory: {detail}");
+            }
+            1
+        }
+    }
+}
+
+fn execute(options: Options) -> Result<Value> {
+    let timestamp = now();
+    if let Action::Watchdog { command } = options.command {
+        return watchdog::run(&options.workspace, command, timestamp);
+    }
+    let mut conn = open(&options.workspace, timestamp)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let value = apply(&tx, options.command, timestamp)?;
+    tx.commit()?;
+    Ok(value)
+}
+
+fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
+    match command {
+        Action::Begin { lane } => {
+            let lane = name(lane);
+            tx.execute(
+                "INSERT INTO runs(lane, started) VALUES (?1,?2)",
+                params![lane, now],
+            )?;
+            Ok(json!({"run":tx.last_insert_rowid(),"lane":lane}))
+        }
+        Action::Finish {
+            run,
+            outcome,
+            scanned,
+            eligible,
+            detail,
+        } => {
+            if matches!(outcome, Coverage::Complete) {
+                if scanned
+                    .zip(eligible)
+                    .is_none_or(|(seen, ready)| ready > seen)
+                {
+                    return Err("a complete scan requires scanned and eligible counts".into());
+                }
+            } else {
+                required(detail.as_deref().unwrap_or(""), 600)?;
+            }
+            if let Some(detail) = &detail {
+                required(detail, 600)?;
+            }
+            let outcome = name(outcome);
+            if tx.execute(
+                "UPDATE runs SET ended=?2,outcome=?3,scanned=?4,eligible=?5,detail=?6 WHERE id=?1 AND ended IS NULL",
+                params![run, now, outcome, scanned, eligible, detail],
+            )? != 1 {
+                return Err("run missing or already finished".into());
+            }
+            // Keep a bounded history and preserve both the last success and active runs.
+            tx.execute("DELETE FROM runs WHERE ended IS NOT NULL AND ended < ?1 AND
+                 id NOT IN (SELECT max(id) FROM runs WHERE ended IS NOT NULL GROUP BY lane,outcome)",
+                [now - 30 * 86400])?;
+            tx.execute("UPDATE runs SET ended=?1, outcome='failed', detail='Run stopped before reporting coverage'
+                WHERE ended IS NULL AND started < ?2", params![now, now - 6 * 3600])?;
+            Ok(json!({"run":run,"outcome":outcome}))
+        }
+        Action::Status => status(tx, now),
+        Action::Put(work) => put(tx, work, false, now),
+        Action::Admit(work) => put(tx, work, true, now),
+        Action::List {
+            repo,
+            state,
+            due,
+            limit,
+            offset,
+        } => {
+            let mut query = tx.prepare(
+                "SELECT key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,
+                 baseline,signal,decision,impact,corroboration FROM work
+                 WHERE (?1 IS NULL OR repo=?1) AND (?2 IS NULL OR state=?2)
+                 AND (NOT ?5 OR (due<=?6 AND state IN ('ready','active','waiting','blocked')))
+                 ORDER BY CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
+                 LIMIT ?3 OFFSET ?4",
+            )?;
+            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now], |r| {
+                Ok(json!({"key":r.get::<_,String>(0)?,"repo":r.get::<_,String>(1)?,
+                    "source":r.get::<_,String>(2)?,"criterion":r.get::<_,String>(3)?,
+                    "owner":r.get::<_,String>(4)?,"next_action":r.get::<_,String>(5)?,
+                    "capability":r.get::<_,String>(6)?,"due":r.get::<_,i64>(7)?,
+                    "state":r.get::<_,String>(8)?,"evidence":r.get::<_,String>(9)?,
+                    "admitted":r.get::<_,bool>(10)?,"baseline":r.get::<_,Option<String>>(11)?,
+                    "signal":r.get::<_,Option<String>>(12)?,"decision":r.get::<_,Option<String>>(13)?,
+                    "impact":r.get::<_,Option<String>>(14)?,"corroboration":r.get::<_,Option<String>>(15)?}))
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(json!({"items":items}))
+        }
+        Action::Policy {
+            repo,
+            mode,
+            sources,
+        } => {
+            required(&repo, 160)?;
+            let valid = sources.iter().all(|s| s.actionable());
+            if !valid || matches!(mode, Mode::Enabled) && sources.is_empty() {
+                return Err("intake policy needs eligible sources; Slack and Confluence supply context only".into());
+            }
+            let mode = name(mode);
+            let sources = sources.into_iter().map(name).collect::<Vec<_>>();
+            tx.execute(
+                "INSERT INTO policy VALUES (?1,?2,?3)
+                 ON CONFLICT(repo) DO UPDATE SET mode=excluded.mode,sources=excluded.sources",
+                params![repo, mode, serde_json::to_string(&sources)?],
+            )?;
+            Ok(json!({"repo":repo,"mode":mode,"sources":sources}))
+        }
+        Action::Claim {
+            resource,
+            worker,
+            seconds,
+        } => claim(tx, resource, worker, seconds, now),
+        Action::Release { claim } => {
+            if tx.execute("DELETE FROM claims WHERE token=?1 AND NOT EXISTS
+                (SELECT 1 FROM receipts WHERE token=?1 AND result IN ('pending','unknown','observing','reverting'))", [&claim])? != 1 {
+                return Err("claim missing or has an unresolved write".into());
+            }
+            Ok(json!({"released":true}))
+        }
+        Action::Renew { claim, seconds } => {
+            let expires = now + i64::from(seconds);
+            if tx.execute(
+                "UPDATE claims SET expires=?3 WHERE token=?1 AND expires>?2",
+                params![claim, now, expires],
+            )? != 1
+            {
+                return Err("claim missing or expired".into());
+            }
+            Ok(json!({"claim":claim,"expires":expires}))
+        }
+        Action::Prepare {
+            claim,
+            action,
+            expected,
+            observed,
+            intent,
+            before,
+            after,
+            approval,
+            deadline,
+        } => {
+            required(&expected, 500)?;
+            required(&intent, 1000)?;
+            if matches!(action, Effect::Review | Effect::Merge)
+                && observed.as_deref() != Some(&expected)
+            {
+                return Err("provider head differs from the reviewed head or was not read".into());
+            }
+            for field in [&before, &after, &approval].into_iter().flatten() {
+                required(field, 1000)?;
+            }
+            let rollout = action == Effect::Rollout;
+            let valid_deadline = deadline.is_some_and(|d| d > now);
+            if rollout
+                && (before.is_none() || after.is_none() || approval.is_none() || !valid_deadline)
+            {
+                return Err("a rollout action needs prior and target values, approval, and an observation deadline".into());
+            }
+            let resource = tx
+                .query_row(
+                    "SELECT resource FROM claims WHERE token=?1 AND expires>?2",
+                    params![claim, now],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .ok_or("claim missing or expired")?;
+            if rollout && !resource.starts_with("switcheroo:alta-service/stg-east/") {
+                return Err("operational write outside the scheduled ALTA staging scope".into());
+            }
+            tx.execute("INSERT INTO receipts(resource,token,action,expected,intent,prior,target,approval,deadline,prepared,result)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending')",
+                params![resource,claim,name(action),expected,intent,before,after,approval,deadline,now])?;
+            Ok(json!({"receipt":tx.last_insert_rowid(),"resource":resource}))
+        }
+        Action::Pending { resource } => pending(tx, resource.as_deref()),
+        Action::Resolve {
+            receipt,
+            result,
+            evidence,
+        } => {
+            required(&evidence, 1000)?;
+            let result = name(result);
+            let (action, previous) = tx.query_row(
+                "SELECT action,result FROM receipts WHERE id=?1",
+                [receipt],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )?;
+            let result = if action == "rollout" && result == "applied" {
+                "observing"
+            } else {
+                &result
+            };
+            if previous != result {
+                let valid = match previous.as_str() {
+                    "pending" | "unknown" => matches!(
+                        result,
+                        "applied" | "absent" | "unknown" | "observing" | "superseded"
+                    ),
+                    "observing" => matches!(result, "observed" | "reverting" | "superseded"),
+                    "reverting" => matches!(result, "reverted" | "superseded"),
+                    _ => false,
+                };
+                if !valid
+                    || action != "rollout"
+                        && matches!(
+                            result,
+                            "observing" | "observed" | "reverting" | "reverted" | "superseded"
+                        )
+                {
+                    return Err("receipt cannot transition to the requested outcome".into());
+                }
+                tx.execute(
+                    "UPDATE receipts SET result=?2,resolved=?3,evidence=?4 WHERE id=?1",
+                    params![receipt, result, now, evidence],
+                )?;
+                if !matches!(result, "unknown" | "observing" | "reverting") {
+                    tx.execute(
+                        "DELETE FROM claims WHERE token=(SELECT token FROM receipts WHERE id=?1)",
+                        [receipt],
+                    )?;
+                }
+            }
+            Ok(json!({"receipt":receipt,"result":result,"changed":previous != result}))
+        }
+        Action::Guide | Action::Watchdog { .. } => unreachable!("handled outside the transaction"),
+    }
+}
+
+fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value> {
+    for field in [&work.key, &work.repo, &work.owner, &work.capability] {
+        required(field, 240)?;
+    }
+    for field in [&work.criterion, &work.next_action, &work.evidence] {
+        required(field, 1200)?;
+    }
+    for field in [
+        &work.baseline,
+        &work.signal,
+        &work.decision,
+        &work.impact,
+        &work.corroboration,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        required(field, 1200)?;
+    }
+    if work.due < 0 {
+        return Err("due must be Unix seconds".into());
+    }
+    let source = name(work.source);
+    let existing = tx
+        .query_row(
+            "SELECT repo,source,state,admitted FROM work WHERE key=?1",
+            [&work.key],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    if let Some((repo, original_source, original_state, _)) = &existing {
+        if repo != &work.repo || original_source != &source {
+            return Err("criterion key already belongs to another repository or source".into());
+        }
+        if !admit
+            && matches!(original_state.as_str(), "verified" | "canceled")
+            && name(work.state) != *original_state
+        {
+            return Err("completed work needs a new criterion key for new work".into());
+        }
+    }
+    let mut admitted = existing.as_ref().is_some_and(|row| row.3);
+    let mut state = name(work.state);
+    let mut decision = "recorded";
+    if admit {
+        if work.source == Source::Explicit || work.state != State::Candidate {
+            return Err("admit requires an external candidate".into());
+        }
+        if let Some((_, _, state, admitted)) = &existing {
+            if state != "candidate" {
+                return Ok(
+                    json!({"key":work.key,"state":state,"admitted":admitted,"decision":"existing"}),
+                );
+            }
+        }
+        let policy = tx
+            .query_row(
+                "SELECT sources FROM policy WHERE repo=?1 AND mode='enabled'",
+                [&work.repo],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        let allowed = policy
+            .map(|s| serde_json::from_str::<Vec<String>>(&s))
+            .transpose()?
+            .is_some_and(|sources| sources.contains(&source));
+        let measurable =
+            work.baseline.is_some() && work.signal.is_some() && work.decision.is_some();
+        let worth_doing = work.impact.is_some() && work.corroboration.is_some();
+        let occupied: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM work WHERE repo=?1 AND admitted=1
+             AND state NOT IN ('verified','canceled'))",
+            [&work.repo],
+            |r| r.get(0),
+        )?;
+        decision = if !allowed {
+            "observe"
+        } else if !measurable {
+            "needs-measurement"
+        } else if !worth_doing {
+            "needs-corroboration"
+        } else if occupied {
+            "at-capacity"
+        } else {
+            "admitted"
+        };
+        if decision == "admitted" {
+            admitted = true;
+            state = "ready".into();
+        }
+    } else if work.source != Source::Explicit && !admitted && work.state != State::Candidate {
+        return Err("external work must be admitted under policy before it can be advanced".into());
+    }
+    tx.execute("INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,updated,baseline,signal,decision,impact,corroboration)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+        ON CONFLICT(key) DO UPDATE SET criterion=excluded.criterion,owner=excluded.owner,
+        next_action=excluded.next_action,capability=excluded.capability,due=excluded.due,state=excluded.state,
+        evidence=excluded.evidence,admitted=excluded.admitted,updated=excluded.updated,
+        baseline=coalesce(excluded.baseline,work.baseline),signal=coalesce(excluded.signal,work.signal),
+        decision=coalesce(excluded.decision,work.decision),impact=coalesce(excluded.impact,work.impact),
+        corroboration=coalesce(excluded.corroboration,work.corroboration)",
+        params![work.key,work.repo,source,work.criterion,work.owner,work.next_action,
+            work.capability,work.due,state,work.evidence,admitted,now,work.baseline,work.signal,work.decision,work.impact,work.corroboration])?;
+    Ok(json!({"key":work.key,"state":state,"admitted":admitted,"decision":decision}))
+}
+
+fn claim(
+    tx: &Transaction<'_>,
+    resource: String,
+    worker: String,
+    seconds: u32,
+    now: i64,
+) -> Result<Value> {
+    required(&resource, 300)?;
+    required(&worker, 200)?;
+    let pending = tx.query_row("SELECT id FROM receipts WHERE resource=?1 AND result IN ('pending','unknown','observing','reverting')",
+        [&resource], |r| r.get::<_, i64>(0)).optional()?;
+    if let Some(id) = pending {
+        return Err(format!("reconcile receipt {id} before claiming {resource}").into());
+    }
+    let expires = now + i64::from(seconds);
+    let token = tx.query_row("SELECT lower(hex(randomblob(24)))", [], |r| {
+        r.get::<_, String>(0)
+    })?;
+    if tx.execute("INSERT INTO claims VALUES(?1,?2,?3,?4) ON CONFLICT(resource) DO UPDATE
+        SET worker=excluded.worker,token=excluded.token,expires=excluded.expires WHERE claims.expires<=?5",
+        params![resource,worker,token,expires,now])? != 1 {
+        return Err("resource already claimed".into());
+    }
+    Ok(json!({"resource":resource,"claim":token,"expires":expires}))
+}
+
+fn pending(tx: &Transaction<'_>, resource: Option<&str>) -> Result<Value> {
+    let mut query = tx.prepare("SELECT id,resource,action,expected,intent,prior,target,approval,deadline,prepared,result,evidence
+        FROM receipts WHERE result IN ('pending','unknown','observing','reverting') AND (?1 IS NULL OR resource=?1) ORDER BY id LIMIT 200")?;
+    let receipts = query
+        .query_map([resource], |r| {
+            Ok(
+                json!({"id":r.get::<_,i64>(0)?,"resource":r.get::<_,String>(1)?,
+            "action":r.get::<_,String>(2)?,"expected":r.get::<_,String>(3)?,
+            "intent":r.get::<_,String>(4)?,"prior":r.get::<_,Option<String>>(5)?,
+            "target":r.get::<_,Option<String>>(6)?,"approval":r.get::<_,Option<String>>(7)?,
+            "deadline":r.get::<_,Option<i64>>(8)?,"prepared":r.get::<_,i64>(9)?,
+            "result":r.get::<_,String>(10)?,"evidence":r.get::<_,Option<String>>(11)?}),
+            )
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"receipts":receipts}))
+}
+
+fn status(tx: &Transaction<'_>, now: i64) -> Result<Value> {
+    let installed = tx.query_row("SELECT at FROM installed", [], |r| r.get::<_, i64>(0))?;
+    let mut lanes = Vec::with_capacity(LANES.len());
+    let mut alerts = Vec::new();
+    for (lane, cadence) in LANES {
+        let lane = name(lane);
+        let (started, ended, latest, detail, scanned, eligible) = tx
+            .query_row(
+                "SELECT started,ended,outcome,detail,scanned,eligible FROM runs WHERE lane=?1
+             ORDER BY ended IS NOT NULL DESC,id DESC LIMIT 1",
+                [&lane],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<i64>>(0)?,
+                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<u32>>(4)?,
+                        r.get::<_, Option<u32>>(5)?,
+                    ))
+                },
+            )
+            .optional()?
+            .unwrap_or_default();
+        let last_success: Option<i64> = tx.query_row(
+            "SELECT max(ended) FROM runs WHERE lane=?1 AND outcome='complete'",
+            [&lane],
+            |r| r.get(0),
+        )?;
+        let state = if now - last_success.unwrap_or(installed) >= 2 * cadence {
+            "overdue"
+        } else {
+            match latest.as_deref() {
+                Some("complete") => "healthy",
+                Some(_) => "degraded",
+                None if started.is_some() => "running",
+                None => "starting",
+            }
+        };
+        if state == "overdue" || state == "degraded" {
+            alerts.push(format!("{lane}: {state}"));
+        }
+        lanes.push(json!({"lane":lane,"state":state,"cadence_seconds":cadence,
+            "started":started,"ended":ended,"coverage":latest,"last_complete":last_success,
+            "scanned":scanned,"eligible":eligible,"detail":detail}));
+    }
+    let mut overdue = tx.prepare(
+        "SELECT key,owner,next_action,due FROM work
+         WHERE state IN ('ready','active') AND due<=?1 ORDER BY due,key LIMIT 50",
+    )?;
+    let items = overdue.query_map([now], |r| Ok(json!({"key":r.get::<_,String>(0)?,
+        "owner":r.get::<_,String>(1)?,"next_action":r.get::<_,String>(2)?,"due":r.get::<_,i64>(3)?})))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !items.is_empty() {
+        alerts.push("Eligible factory work is overdue".into());
+    }
+    let mut unsettled = tx.prepare("SELECT id,resource,deadline FROM receipts WHERE result IN ('pending','unknown','observing','reverting')
+         AND (deadline<=?1 OR prepared<=?2) ORDER BY id LIMIT 50")?;
+    let receipts = unsettled.query_map(params![now, now - 3600], |r| Ok(json!({
+        "id":r.get::<_,i64>(0)?,"resource":r.get::<_,String>(1)?,"deadline":r.get::<_,Option<i64>>(2)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if !receipts.is_empty() {
+        alerts.push("Factory writes need readback".into());
+    }
+    Ok(
+        json!({"schema_version":1,"lanes":lanes,"overdue":items,"unsettled":receipts,"alerts":alerts}),
+    )
+}

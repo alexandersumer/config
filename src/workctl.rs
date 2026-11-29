@@ -44,6 +44,8 @@ enum Operation {
         #[command(subcommand)]
         command: PullRequest,
     },
+    /// Track delivery work, scheduled coverage, and recoverable writes
+    Factory(crate::factory::Options),
     /// Inspect runtime prerequisites and supported capabilities without repairs
     #[command(
         after_help = "Examples:\n  workctl doctor\n  workctl doctor --profile code --managed --json"
@@ -218,6 +220,7 @@ pub(crate) fn run(args: Vec<OsString>) -> u8 {
         Operation::PullRequest {
             command: PullRequest::PrintReviewRequest(options),
         } => crate::pull_requests::print_review_request::run(options, cli.json),
+        Operation::Factory(options) => crate::factory::run(options, cli.json),
         Operation::Git {
             command: Git::Reset(args),
         } => crate::git_domain::run(args, cli.json),
