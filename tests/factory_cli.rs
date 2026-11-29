@@ -74,6 +74,62 @@ fn lane<'a>(report: &'a Value, key: &str) -> &'a Value {
 }
 
 #[test]
+fn ongoing_partial_coverage_and_a_missed_schedule_have_distinct_health() {
+    let factory = Factory::new();
+    let run = factory.start("review");
+    factory.run(&[
+        "finish",
+        &run,
+        "partial",
+        "--scanned",
+        "12",
+        "--detail",
+        "Repository ownership unresolved",
+    ]);
+    factory
+        .db()
+        .execute("UPDATE installed SET at=unixepoch()-7200", [])
+        .unwrap();
+
+    let active = factory.run(&["watchdog", "tick"]);
+    let review = lane(&active, "review");
+    assert_eq!(review["state"], "degraded");
+    assert_eq!(review["coverage"], "partial");
+    assert!(review["last_complete"].is_null());
+    assert_eq!(review["last_finished"], review["ended"]);
+
+    factory
+        .db()
+        .execute(
+            "UPDATE runs SET started=unixepoch()-3600,ended=unixepoch()-3600 WHERE lane='review'",
+            [],
+        )
+        .unwrap();
+    let unresolved = factory.start("review");
+    factory
+        .db()
+        .execute(
+            "UPDATE runs SET started=unixepoch()-25000 WHERE id=?1",
+            [&unresolved],
+        )
+        .unwrap();
+    let independent = factory.start("merge-github");
+    factory.run(&[
+        "finish",
+        &independent,
+        "complete",
+        "--scanned",
+        "1",
+        "--eligible",
+        "0",
+    ]);
+
+    let stale = factory.run(&["watchdog", "tick"]);
+    assert_eq!(lane(&stale, "review")["state"], "overdue");
+    assert_eq!(lane(&stale, "merge-github")["state"], "healthy");
+}
+
+#[test]
 fn a_failed_queue_does_not_hide_an_independent_healthy_empty_queue() {
     let factory = Factory::new();
     let bb = factory.start("merge-bitbucket");

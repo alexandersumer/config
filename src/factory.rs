@@ -405,8 +405,8 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             tx.execute("DELETE FROM runs WHERE ended IS NOT NULL AND ended < ?1 AND
                  id NOT IN (SELECT max(id) FROM runs WHERE ended IS NOT NULL GROUP BY lane,outcome)",
                 [now - 30 * 86400])?;
-            tx.execute("UPDATE runs SET ended=?1, outcome='failed', detail='Run stopped before reporting coverage'
-                WHERE ended IS NULL AND started < ?2", params![now, now - 6 * 3600])?;
+            tx.execute("UPDATE runs SET ended=started, outcome='failed', detail='Run stopped before reporting coverage'
+                WHERE ended IS NULL AND started < ?1", [now - 6 * 3600])?;
             Ok(json!({"run":run,"outcome":outcome}))
         }
         Action::Status => status(tx, now),
@@ -760,12 +760,13 @@ fn status(tx: &Transaction<'_>, now: i64) -> Result<Value> {
             )
             .optional()?
             .unwrap_or_default();
-        let last_success: Option<i64> = tx.query_row(
-            "SELECT max(ended) FROM runs WHERE lane=?1 AND outcome='complete'",
+        let (last_complete, last_finished): (Option<i64>, Option<i64>) = tx.query_row(
+            "SELECT max(CASE WHEN outcome='complete' THEN ended END), max(ended)
+             FROM runs WHERE lane=?1",
             [&lane],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let state = if now - last_success.unwrap_or(installed) >= 2 * cadence {
+        let state = if now - last_finished.unwrap_or(installed) >= 2 * cadence {
             "overdue"
         } else {
             match latest.as_deref() {
@@ -779,7 +780,8 @@ fn status(tx: &Transaction<'_>, now: i64) -> Result<Value> {
             alerts.push(format!("{lane}: {state}"));
         }
         lanes.push(json!({"lane":lane,"state":state,"cadence_seconds":cadence,
-            "started":started,"ended":ended,"coverage":latest,"last_complete":last_success,
+            "started":started,"ended":ended,"coverage":latest,
+            "last_complete":last_complete,"last_finished":last_finished,
             "scanned":scanned,"eligible":eligible,"detail":detail}));
     }
     let mut overdue = tx.prepare(

@@ -38,6 +38,6 @@ When the approved rollback trigger fires, use `resolve reverting` to record the 
 
 ## Monitor and cut over
 
-Read `status` for complete coverage, failures, missed intervals, overdue work, and unresolved write receipts. Coverage alerts use two nominal intervals. In shadow mode, record evidence alongside the current automation. Reconcile existing pending dispatches and operations first. Switch one producer at a time and retain its prior prompt and receipts until scheduled handoffs are verified.
+Read `status` for complete coverage, failures, missed intervals, overdue work, and unresolved write receipts. A recent failed or partial scan stays degraded. A worker that stops finishing runs becomes overdue after two nominal intervals. In shadow mode, record evidence alongside the current automation. Reconcile existing pending dispatches and operations first. Switch one producer at a time and retain its prior prompt and receipts until scheduled handoffs are verified.
 
 The macOS watchdog can report independently of Codex while the Mac is awake. Preview with `watchdog plist`; install from the installed binary with `watchdog install --apply`. It emits a desktop notification when the alert set changes. Review its launchd service and verify notifications in the local account before relying on it. After a cutover interruption, compare the current prompt and receipts before restoring a prior prompt. Keep cleanup's positive retirement checks.
