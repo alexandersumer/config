@@ -34,55 +34,40 @@ Do not run tests or builds before publishing unless explicitly asked.
 
 Choose tools by the provider of the sole push URL: Bitbucket flows only for Bitbucket-compatible repositories, `gh` only for GitHub. If the provider is unsupported, repository identity is unsafe for review targeting, or tooling is unavailable, stop after the push and report the exact PR blocker instead of trying a wrong-provider command.
 
-Never use Bitbucket MCP to create, list, inspect, or update pull requests during publish. Only nominate individual reviewers when the user requests them. Preserve Bitbucket's repository-configured default reviewers and review groups during creation and subsequent edits. Leave reviewer fields unset on metadata-only updates, and never clear provider-assigned reviewers to satisfy a publishing convention.
+Never use Bitbucket MCP to create, list, inspect, or update pull requests during publish. Keep default reviewer assignment enabled and add individual reviewers only when requested. Leave reviewer fields unset on metadata-only updates.
 Do not create a new PR with a missing body or one that fails the `branch-description` check.
-For Bitbucket, apply the creation and verification rules below before choosing any managed, CLI, or browser path.
 
 ### Provider-compatible managed PR path, when available
 
-Use a harness-provided PR facility for the detected provider only when it can inspect repository identity and existing branch PRs, carry fresh title/body metadata, preserve Bitbucket's automatic reviewer assignments when applicable, and create or idempotently ensure a PR with explicit source and destination branches. Otherwise use the CLI fallback below.
+Use a harness-provided PR facility only when it supports the detected provider, exact repository and branch selection, duplicate detection, checked title/body metadata, and the reviewer assignments described below. Otherwise use the provider's CLI.
 
 1. After pushing, inspect PR context for the root from `git rev-parse --show-toplevel`, passing the workspace root when supported. The reported git root, provider, source branch, and destination must match the repository being published.
 2. Supply the frozen title and body plus the exact diff fingerprint returned by the inspection step.
 3. Create or idempotently ensure the PR with explicit source and destination branches. Add any explicitly requested reviewers without replacing automatic Bitbucket assignments. Verify the resulting reviewers on newly created Bitbucket PRs.
-4. If the tool reports an existing PR for the branch, report it and stop. Do not create a duplicate.
+4. If the tool reports an existing matching PR, reuse it and continue with its checks and review activity.
 5. If it reports stale or wrong-repo metadata, regenerate metadata for the shell-reported root and retry once; then stop with the exact blocker.
 
-### Bitbucket creation and verification
+### Bitbucket PR flow
 
-Before creating a PR, establish whether the destination has a default native review group. Use Bitbucket's normal PR creation form in the signed-in Chrome Work profile when a group applies or the group settings are unknown, unless the chosen client explicitly supports populating native Bitbucket review groups on creation. An individual default-reviewer lookup or a CLI flag for default reviewers does not establish native group support. If the Chrome Work profile is required and inaccessible, report the access blocker with the pushed branch. Do not create through a client that could omit the group.
+Use authenticated native `bb` for ordinary creation. When the user, repository instructions, or provider configuration identifies a native review group to attach, use a client with explicit group support or Bitbucket's creation form in Chrome Work. Preserve the form's prefilled groups and reviewers. Treat a separate group as verified only when it appears on the saved PR.
 
-Check for an existing PR for the same source and destination before opening the creation form. In the form, verify repository, source and destination, use the frozen title and description, keep the prefilled review groups and reviewers selected, and submit ready for review. Check the saved PR for the expected group and assigned reviewers. A nonempty reviewer list alone does not verify a native group. If creation returns an unexpected result, inspect the existing PR before attempting repair.
-
-### Bitbucket CLI fallback path
-
-Use the CLI creation commands below only when the chosen client can preserve the automatic assignments that apply to the destination. Verify the resulting reviewer list and, when applicable, the native review group on each newly created PR.
-
-Pass the verified push workspace and repository explicitly on every call. Prefer `twg`; if it is unavailable or its credentials fail, use an authenticated `bb` client after inspecting its installed help. Do not switch providers or rely on remote auto-detection.
-
-With TWG:
+Pass the verified workspace and repository explicitly. Check for an existing PR for the exact source and destination before creating one:
 
 ```bash
-twg bb prs query --workspace <workspace> --repo <repo> --source <branch> --dest <destination-branch> --state OPEN -n 5 -o json
+twg bb prs query --workspace <workspace> --repo <repo> --source <branch> --dest <destination-branch> --state OPEN -n 5 -o json --output-summary none
 ```
 
-A successful query with zero matching rows proves absence; empty stdout, errors, or inaccessible output do not. Report an existing matching PR instead of creating another.
+A successful empty result proves absence. If `twg` cannot query it, use `bb pr list --workspace <workspace> --repository <repo> --state open --limit 50 --json` and match both branches. A list at its limit without a match leaves absence unproven. Reuse an existing matching PR.
 
-If absent, write the frozen body with real newlines to a private temporary file and create:
+When absent, use the checked title and description. Inspect installed `bb` help and prepare its credential with `auth-preflight` if needed. Pass the full body as one quoted argument:
 
 ```bash
-twg bb prs create --workspace <workspace> --repo <repo> --title "<subject>" --source <branch> --dest <destination-branch> --description-file <description-file> -o json
+bb pr create --workspace <workspace> --repository <repo> --head <source> --base <destination> --title "$pr_title" --body "$pr_body" --ready
 ```
 
-Omit reviewer flags unless requested. Check the returned description and reviewers. If creation succeeded but the description is blank, update that PR once with `twg bb prs update --workspace <workspace> --repo <repo> --pull-request <id> --description-file <description-file>`, then verify with `twg bb prs get <id> --workspace <workspace> --repo <repo> --full -o json`. Never issue another create to repair metadata. Report failed metadata repair or unexpectedly missing reviewer assignments. If a default review group is attached and its expected reviewers are missing, report that state and any verified recovery. Do not recreate the PR, clear assignments, or substitute a manually assembled reviewer list without user direction.
+`bb` attaches default reviewers in noninteractive mode. Use `--add-default-reviewers` when passing explicitly requested `--reviewer` flags. If `bb` is unavailable, use another authenticated client that supports the applicable assignments or use the Chrome Work form.
 
-If creation fails without returning a PR, query the same source/destination once. Report a recovered PR after checking its description. Retry create once only if the successful lookup proves absence; otherwise report the uncertain result or access blocker. Remove the temporary body file afterward.
-
-With the separate BB CLI:
-
-- Query `bb pr list --workspace <workspace> --repository <repo> --state open --limit 50 --json` and match source/destination in the records; it has no branch filter. If the limit is reached with no match, absence is unproven; use another supported lookup or report the coverage blocker.
-- When absent, pass explicit `--workspace`, `--repository`, `--head`, `--base`, `--title`, `--body`, and `--ready` to `bb pr create`. Pass the body as one safely quoted argument. Leave defaults enabled. If the user requested reviewers, use `--reviewer` with `--add-default-reviewers` when supported. Use the Bitbucket creation path above if the applicable defaults cannot be preserved by this client.
-- Verify with `bb pr view <id> --workspace <workspace> --repository <repo> --json`. On an uncertain create result, repeat the bounded lookup once; never retry creation without proof of absence.
+Verify the saved source and destination, ready state, title, description, and assigned reviewers with `bb pr view <id> --workspace <workspace> --repository <repo> --json` or the equivalent provider read. If reviewer assignments look incomplete, compare them with Bitbucket's effective default reviewers, excluding the author. Repair missing metadata on the existing PR while preserving its reviewer assignments. Report any expected assignment that remains missing or unverified. If creation returns an uncertain result, query the same branches again and retry once only after a successful lookup proves absence.
 
 ### GitHub CLI fallback path
 
