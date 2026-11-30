@@ -1,8 +1,8 @@
 //! An opt-in LaunchAgent can observe factory coverage while Codex is stopped.
 
 use super::{open, status, Result};
-use clap::Subcommand;
-use rusqlite::{OptionalExtension, TransactionBehavior};
+use clap::{Subcommand, ValueEnum};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,10 +17,14 @@ end run"#;
 pub(super) enum Action {
     /// Show the LaunchAgent definition for the currently installed executable.
     Plist,
-    /// Evaluate health; optionally notify once when an alert changes.
+    /// Evaluate health; optionally notify once per new issue that needs attention.
     Tick {
         #[arg(long)]
         notify: bool,
+    },
+    /// Show or change this workspace's desktop notification setting.
+    Notifications {
+        setting: Option<NotificationSetting>,
     },
     /// Install and start the generated watchdog in the current macOS account.
     Install {
@@ -28,6 +32,12 @@ pub(super) enum Action {
         #[arg(long)]
         apply: bool,
     },
+}
+
+#[derive(Clone, Debug, ValueEnum)]
+pub(super) enum NotificationSetting {
+    On,
+    Off,
 }
 
 fn escape(value: &Path) -> Result<String> {
@@ -65,7 +75,22 @@ fn definition(workspace: &Path, executable: &Path) -> Result<String> {
 pub(super) fn run(workspace: &Path, command: Action, now: i64) -> Result<Value> {
     let workspace = workspace.canonicalize()?;
     match command {
-        Action::Tick { notify } => tick(&workspace, notify, now),
+        Action::Tick { notify } => tick(&workspace, notify, now, send_notification),
+        Action::Notifications { setting } => {
+            let conn = open(&workspace, now)?;
+            if let Some(setting) = setting {
+                let value = match setting {
+                    NotificationSetting::On => "on",
+                    NotificationSetting::Off => "off",
+                };
+                conn.execute(
+                    "INSERT INTO watchdog VALUES('notifications',?1)
+                     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    [value],
+                )?;
+            }
+            Ok(json!({"desktop_notifications": notifications_enabled(&conn)?}))
+        }
         Action::Plist | Action::Install { apply: false } => {
             let contents = definition(&workspace, &std::env::current_exe()?)?;
             Ok(json!({"label":LABEL,"plist":contents}))
@@ -74,48 +99,96 @@ pub(super) fn run(workspace: &Path, command: Action, now: i64) -> Result<Value> 
     }
 }
 
-fn tick(workspace: &Path, notify: bool, now: i64) -> Result<Value> {
+fn notifications_enabled(conn: &Connection) -> Result<bool> {
+    let setting: Option<String> = conn
+        .query_row(
+            "SELECT value FROM watchdog WHERE key='notifications'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(setting.as_deref() != Some("off"))
+}
+
+fn tick(
+    workspace: &Path,
+    notify: bool,
+    now: i64,
+    send: impl FnOnce(&str) -> Result<()>,
+) -> Result<Value> {
     let mut conn = open(workspace, now)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let report = status(&tx, now)?;
-    let alerts = report["alerts"]
-        .as_array()
-        .ok_or("health report is missing alerts")?;
-    let serialized = serde_json::to_string(alerts)?;
-    let previous: Option<String> = tx
-        .query_row("SELECT value FROM watchdog WHERE key='alerts'", [], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    if !notify
-        || previous.as_deref() == Some(&serialized)
-        || previous.is_none() && alerts.is_empty()
-    {
-        tx.commit()?;
-        return Ok(report);
+    if notify && notifications_enabled(&tx)? {
+        let alerts = desktop_alerts(&report);
+        let previous: Option<String> = tx
+            .query_row("SELECT value FROM watchdog WHERE key='alerts'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let previous: Vec<String> = previous
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        if alerts != previous {
+            let new_alerts: Vec<&str> = alerts
+                .iter()
+                .filter(|alert| !previous.contains(alert))
+                .map(String::as_str)
+                .collect();
+            if !new_alerts.is_empty() {
+                send(&new_alerts.join(" · "))?;
+            }
+            tx.execute(
+                "INSERT INTO watchdog VALUES('alerts',?1)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                [serde_json::to_string(&alerts)?],
+            )?;
+        }
     }
+    tx.commit()?;
+    Ok(report)
+}
+
+fn desktop_alerts(report: &Value) -> Vec<String> {
+    let mut alerts = Vec::new();
+    for lane in report["lanes"].as_array().into_iter().flatten() {
+        let Some(name) = lane["lane"].as_str() else {
+            continue;
+        };
+        if lane["state"] == "overdue" {
+            alerts.push(format!("{name}: overdue"));
+        } else if lane["coverage"] == "failed" {
+            alerts.push(format!("{name}: last run failed"));
+        }
+    }
+    if report["overdue"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        alerts.push("Eligible factory work is overdue".into());
+    }
+    if report["unsettled"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        alerts.push("Factory writes need readback".into());
+    }
+    alerts
+}
+
+fn send_notification(message: &str) -> Result<()> {
     if !cfg!(target_os = "macos") {
         return Err("desktop notifications require macOS".into());
     }
-    let message = if alerts.is_empty() {
-        "Scheduled delivery checks recovered".into()
-    } else {
-        alerts
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" · ")
-    };
     let result = Command::new("/usr/bin/osascript")
-        .args(["-e", APPLESCRIPT, "--", &message])
+        .args(["-e", APPLESCRIPT, "--", message])
         .output()?;
     if !result.status.success() {
         return Err("macOS rejected the watchdog notification".into());
     }
-    tx.execute("INSERT INTO watchdog VALUES('alerts',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        [serialized])?;
-    tx.commit()?;
-    Ok(report)
+    Ok(())
 }
 
 fn install(workspace: &Path) -> Result<Value> {
@@ -193,4 +266,130 @@ fn account_home(uid: libc::uid_t) -> Result<PathBuf> {
     }
     let path = unsafe { std::ffi::CStr::from_ptr((*account).pw_dir) };
     Ok(PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tick_with_notice(workspace: &Path, now: i64) -> (Value, Option<String>) {
+        let mut notice = None;
+        let report = tick(workspace, true, now, |message| {
+            notice = Some(message.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        (report, notice)
+    }
+
+    #[test]
+    fn disabling_desktop_notifications_keeps_health_checks_running() {
+        let workspace = tempfile::tempdir().unwrap();
+        let now = 10_000;
+        let conn = open(workspace.path(), now).unwrap();
+        conn.execute(
+            "INSERT INTO runs(lane,started,ended,outcome) VALUES('review',?1,?1,'failed')",
+            [now],
+        )
+        .unwrap();
+        for (setting, enabled) in [
+            (NotificationSetting::Off, false),
+            (NotificationSetting::On, true),
+        ] {
+            let result = run(
+                workspace.path(),
+                Action::Notifications {
+                    setting: Some(setting),
+                },
+                now,
+            )
+            .unwrap();
+            assert_eq!(result["desktop_notifications"], enabled);
+            let (report, notice) = tick_with_notice(workspace.path(), now);
+            assert_eq!(report["alerts"], json!(["review: degraded"]));
+            assert_eq!(
+                notice.as_deref(),
+                enabled.then_some("review: last run failed")
+            );
+        }
+    }
+
+    #[test]
+    fn partial_scans_stay_visible_and_failed_or_missed_runs_notify_once() {
+        let workspace = tempfile::tempdir().unwrap();
+        let now = 10_000;
+        let conn = open(workspace.path(), now).unwrap();
+        conn.execute(
+            "INSERT INTO runs(lane,started,ended,outcome) VALUES('review',?1,?1,'partial')",
+            [now],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO watchdog VALUES('alerts','[\"review: degraded\"]')",
+            [],
+        )
+        .unwrap();
+        let (report, notice) = tick_with_notice(workspace.path(), now);
+        assert_eq!(report["alerts"], json!(["review: degraded"]));
+        assert!(notice.is_none());
+
+        conn.execute("UPDATE runs SET outcome='failed'", [])
+            .unwrap();
+        assert!(tick(workspace.path(), true, now, |_| Err("send failed".into())).is_err());
+        assert_eq!(
+            tick_with_notice(workspace.path(), now).1.as_deref(),
+            Some("review: last run failed")
+        );
+        assert!(tick_with_notice(workspace.path(), now).1.is_none());
+
+        conn.execute("UPDATE runs SET started=0,ended=0", [])
+            .unwrap();
+        assert_eq!(
+            tick_with_notice(workspace.path(), now).1.as_deref(),
+            Some("review: overdue")
+        );
+        conn.execute(
+            "UPDATE runs SET started=?1,ended=?1,outcome='complete'",
+            [now],
+        )
+        .unwrap();
+        assert!(tick_with_notice(workspace.path(), now).1.is_none());
+        conn.execute("UPDATE runs SET outcome='failed'", [])
+            .unwrap();
+        assert_eq!(
+            tick_with_notice(workspace.path(), now).1.as_deref(),
+            Some("review: last run failed")
+        );
+    }
+
+    #[test]
+    fn new_overdue_work_and_write_readback_alerts_do_not_repeat_active_alerts() {
+        let workspace = tempfile::tempdir().unwrap();
+        let now = 10_000;
+        let conn = open(workspace.path(), now).unwrap();
+        conn.execute(
+            "INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,
+                              state,evidence,admitted,updated)
+             VALUES('item','repo','source','done','owner','check','capability',?1,'ready','',?1,?1)",
+            [now],
+        )
+        .unwrap();
+        assert_eq!(
+            tick_with_notice(workspace.path(), now).1.as_deref(),
+            Some("Eligible factory work is overdue")
+        );
+        conn.execute(
+            "INSERT INTO receipts(resource,token,action,expected,intent,deadline,prepared,result)
+             VALUES('resource','token','action','expected','intent',?1,?1,'pending')",
+            [now],
+        )
+        .unwrap();
+        assert_eq!(
+            tick_with_notice(workspace.path(), now).1.as_deref(),
+            Some("Factory writes need readback")
+        );
+        conn.execute("UPDATE work SET state='verified'", [])
+            .unwrap();
+        assert!(tick_with_notice(workspace.path(), now).1.is_none());
+    }
 }
