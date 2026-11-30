@@ -2,6 +2,7 @@
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 struct Factory(tempfile::TempDir);
 
@@ -71,6 +72,53 @@ fn lane<'a>(report: &'a Value, key: &str) -> &'a Value {
         .iter()
         .find(|row| row["lane"] == key)
         .unwrap()
+}
+
+#[test]
+fn intake_and_robustness_join_the_watchdog_when_they_start() {
+    for (key, cadence) in [("intake", 1800), ("robustness", 900)] {
+        let factory = Factory::new();
+        let initial = factory.run(&["status"]);
+        assert!(initial["lanes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["lane"] != key));
+
+        let db = factory.db();
+        db.execute("UPDATE installed SET at=unixepoch()-86400", [])
+            .unwrap();
+        let first = factory.start(key);
+        let report = factory.run(&["watchdog", "tick"]);
+        assert_eq!(lane(&report, key)["state"], "running");
+        assert_eq!(lane(&report, key)["cadence_seconds"], cadence);
+
+        db.execute(
+            "UPDATE runs SET started=unixepoch()-?1 WHERE id=?2",
+            rusqlite::params![2 * cadence, first],
+        )
+        .unwrap();
+        let retry = factory.start(key);
+        let report = factory.run(&["watchdog", "tick"]);
+        assert_eq!(lane(&report, key)["state"], "overdue");
+        assert!(report["alerts"]
+            .as_array()
+            .unwrap()
+            .contains(&Value::from(format!("{key}: overdue"))));
+
+        factory.run(&[
+            "finish",
+            &retry,
+            "complete",
+            "--scanned",
+            "0",
+            "--eligible",
+            "0",
+        ]);
+        let report = factory.run(&["watchdog", "tick"]);
+        assert_eq!(lane(&report, key)["state"], "healthy");
+        assert_eq!(lane(&report, key)["coverage"], "complete");
+    }
 }
 
 #[test]
@@ -236,10 +284,45 @@ fn competing_writes_and_a_lost_response_reconcile_before_retry() {
 }
 
 #[test]
+fn prepare_rechecks_claim_expiry_after_waiting_for_the_write_lock() {
+    let factory = Factory::new();
+    let resource = "chat:host/1";
+    let claim = factory.run(&["claim", resource, "worker-a", "--seconds", "2"]);
+    let token = claim["claim"].as_str().unwrap();
+    let expires = Duration::from_secs(claim["expires"].as_u64().unwrap());
+    let mut db = factory.db();
+    let lock = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+
+    std::thread::scope(|scope| {
+        let prepare = scope.spawn(|| {
+            factory.invoke(&[
+                "prepare",
+                token,
+                "dispatch",
+                "--expected",
+                "turn-a",
+                "--intent",
+                "Resume the project chat",
+            ])
+        });
+        let remaining = expires.saturating_sub(UNIX_EPOCH.elapsed().unwrap());
+        std::thread::sleep(remaining);
+        lock.commit().unwrap();
+        let output = prepare.join().unwrap();
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!output.status.success(), "{result}");
+        assert_eq!(result["error"], "claim missing or expired");
+    });
+    assert_eq!(factory.run(&["pending"])["receipts"], serde_json::json!([]));
+}
+
+#[test]
 fn rollout_stays_recoverable_after_write_readback_until_observation_or_restore() {
     let factory = Factory::new();
-    let deadline = (std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let deadline = (SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs()
         + 60)
@@ -267,7 +350,13 @@ fn rollout_stays_recoverable_after_write_readback_until_observation_or_restore()
     factory.fail(&prepare(&prod), "outside the scheduled ALTA staging scope");
     let resource = "switcheroo:alta-service/stg-east/flag/qa-tenant";
     let token = factory.claim(resource);
-    let receipt = factory.run(&prepare(&token))["receipt"].to_string();
+    let id = factory.run(&prepare(&token))["receipt"].clone();
+    let receipt = id.to_string();
+    let db = factory.db();
+    db.execute("UPDATE receipts SET prepared=unixepoch()-7200", [])
+        .unwrap();
+    assert_eq!(factory.run(&["status"])["unsettled"][0]["id"], id);
+
     factory.run(&[
         "resolve",
         &receipt,
@@ -275,6 +364,11 @@ fn rollout_stays_recoverable_after_write_readback_until_observation_or_restore()
         "--evidence",
         "revision rev-1 reads enabled",
     ]);
+    assert_eq!(factory.run(&["status"])["unsettled"], serde_json::json!([]));
+    db.execute("UPDATE receipts SET deadline=unixepoch()", [])
+        .unwrap();
+    assert_eq!(factory.run(&["status"])["unsettled"][0]["id"], id);
+
     factory
         .db()
         .execute("UPDATE claims SET expires=0", [])

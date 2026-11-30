@@ -125,15 +125,19 @@ enum Lane {
     MergeGithub,
     Rollout,
     Cleanup,
+    Intake,
+    Robustness,
 }
 
-const LANES: [(Lane, i64); 6] = [
+const LANES: [(Lane, i64); 8] = [
     (Lane::Resume, 1800),
     (Lane::Review, 900),
     (Lane::MergeBitbucket, 900),
     (Lane::MergeGithub, 900),
     (Lane::Rollout, 1800),
     (Lane::Cleanup, 3600),
+    (Lane::Intake, 1800),
+    (Lane::Robustness, 900),
 ];
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -359,7 +363,8 @@ fn execute(options: Options) -> Result<Value> {
     }
     let mut conn = open(&options.workspace, timestamp)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let value = apply(&tx, options.command, timestamp)?;
+    // The write lock may take long enough for a claim or deadline to expire.
+    let value = apply(&tx, options.command, now())?;
     tx.commit()?;
     Ok(value)
 }
@@ -741,6 +746,7 @@ fn status(tx: &Transaction<'_>, now: i64) -> Result<Value> {
     let mut lanes = Vec::with_capacity(LANES.len());
     let mut alerts = Vec::new();
     for (lane, cadence) in LANES {
+        let optional = matches!(lane, Lane::Intake | Lane::Robustness);
         let lane = name(lane);
         let (started, ended, latest, detail, scanned, eligible) = tx
             .query_row(
@@ -760,13 +766,22 @@ fn status(tx: &Transaction<'_>, now: i64) -> Result<Value> {
             )
             .optional()?
             .unwrap_or_default();
-        let (last_complete, last_finished): (Option<i64>, Option<i64>) = tx.query_row(
-            "SELECT max(CASE WHEN outcome='complete' THEN ended END), max(ended)
+        let (first_started, last_complete, last_finished): (Option<i64>, Option<i64>, Option<i64>) =
+            tx.query_row(
+                "SELECT min(started), max(CASE WHEN outcome='complete' THEN ended END), max(ended)
              FROM runs WHERE lane=?1",
-            [&lane],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        let state = if now - last_finished.unwrap_or(installed) >= 2 * cadence {
+                [&lane],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+        let first_expected = if optional {
+            let Some(first_started) = first_started else {
+                continue;
+            };
+            first_started
+        } else {
+            installed
+        };
+        let state = if now - last_finished.unwrap_or(first_expected) >= 2 * cadence {
             "overdue"
         } else {
             match latest.as_deref() {
@@ -795,7 +810,7 @@ fn status(tx: &Transaction<'_>, now: i64) -> Result<Value> {
         alerts.push("Eligible factory work is overdue".into());
     }
     let mut unsettled = tx.prepare("SELECT id,resource,deadline FROM receipts WHERE result IN ('pending','unknown','observing','reverting')
-         AND (deadline<=?1 OR prepared<=?2) ORDER BY id LIMIT 50")?;
+         AND (deadline<=?1 OR (result<>'observing' AND prepared<=?2)) ORDER BY id LIMIT 50")?;
     let receipts = unsettled.query_map(params![now, now - 3600], |r| Ok(json!({
         "id":r.get::<_,i64>(0)?,"resource":r.get::<_,String>(1)?,"deadline":r.get::<_,Option<i64>>(2)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
