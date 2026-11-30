@@ -9,7 +9,7 @@ Complete the requested browser task. A working connection is only the first step
 
 Identify the host running this conversation, not the website being visited. Read only the matching guidance: [ChatGPT and Codex](references/chatgpt-codex.md) or [Claude](references/claude.md). If the host is unclear, use the browser tools exposed to this conversation to establish the supported integration before acting.
 
-Discover available browser controls and follow their current initialization instructions. Read the selected integration's returned documentation before acting. Use documented capabilities rather than remembered tool names, runtime paths, versions, or APIs. An installed integration may still be unavailable to this chat.
+Discover available browser controls and follow their current initialization instructions. Read the selected integration's returned documentation before acting. Use the live inventory and the host's profile guidance before reporting a browser or profile blocker. Use documented capabilities rather than remembered tool names, runtime paths, versions, or APIs.
 
 ## Connect and act
 
