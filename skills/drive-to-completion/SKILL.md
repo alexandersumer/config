@@ -43,6 +43,8 @@ A criterion is blocked only when its next action belongs to someone else: a huma
 
 ## Exit gate
 
+For work another worker is authorized to continue, confirm it has accepted the exact next action, evidence, and due check before handing off. Delivery of a message proves it reached the destination. Confirm that the worker took action or owns a durable criterion a scheduled pass will pick up. Keep working on independently runnable criteria.
+
 Before the final message, check each criterion: `verified` by evidence observed after the last relevant change, or `blocked` as defined above. If any is neither, or the draft report offers to continue, lists next steps you could take yourself, or waits on a check or queue, return to the loop. If the host tracks an active goal, complete it only when this gate passes.
 
 Then report the outcome first, each criterion's state and evidence (what shipped, the delivered revision, the checks observed on it), who must act on each blocker and the step that resumes the work, and the defaults you chose.

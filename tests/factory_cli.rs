@@ -75,6 +75,110 @@ fn lane<'a>(report: &'a Value, key: &str) -> &'a Value {
 }
 
 #[test]
+fn a_destination_change_reopens_conflict_repair_without_releasing_the_merge_hold() {
+    let factory = Factory::new();
+    let pr = "pr:bitbucket/workspace/repository/12";
+    let merge = format!("{pr}:merge");
+    let conflict = format!("{pr}:conflict");
+    let src = "aa0123456789";
+    let dst = "bb0123456789";
+    let observe = |status, source, target| {
+        factory.run(&[
+            "observe-conflict",
+            pr,
+            status,
+            "--source-sha",
+            source,
+            "--target-sha",
+            target,
+            "--evidence",
+            "Fresh provider mergeability on the observed source and target",
+        ])
+    };
+    let put = |key, state, owner, action, evidence| {
+        factory.run(&[
+            "put",
+            key,
+            "--repo",
+            "workspace/repository",
+            "--source",
+            "explicit",
+            "--criterion",
+            "Verify terminal outcome",
+            "--owner",
+            owner,
+            "--next-action",
+            action,
+            "--capability",
+            "provider readback",
+            "--due",
+            "0",
+            "--state",
+            state,
+            "--evidence",
+            evidence,
+        ])
+    };
+
+    put(
+        &merge,
+        "waiting",
+        "human",
+        "Merge manually",
+        "Unresolved provider hold",
+    );
+    assert_eq!(observe("clear", src, dst)["state"], Value::Null);
+    assert_eq!(
+        observe("conflicting", src, "cc0123456789")["state"],
+        "ready"
+    );
+    let due = factory.run(&["list", "--conflicts", "--due"]);
+    assert_eq!(due["items"][0]["key"], conflict);
+    assert_eq!(due["items"][0]["owner"], "merge-bitbucket");
+    assert_eq!(due["items"].as_array().unwrap().len(), 1);
+
+    put(
+        &conflict,
+        "blocked",
+        "merge-bitbucket",
+        "Recheck Git access",
+        "SSH failed",
+    );
+    assert_eq!(
+        observe("conflicting", src, "cc0123456789")["state"],
+        "blocked"
+    );
+    assert_eq!(
+        factory.run(&["list", "--conflicts", "--due"])["items"][0]["evidence"],
+        "SSH failed"
+    );
+    assert_eq!(
+        observe("clear", "dd0123456789", "cc0123456789")["state"],
+        "verified"
+    );
+    assert!(factory.run(&["list", "--conflicts", "--due"])["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    assert_eq!(
+        observe("conflicting", "dd0123456789", "ee0123456789")["state"],
+        "ready"
+    );
+    let items = factory.run(&["list"]);
+    let hold = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["key"] == merge)
+        .unwrap();
+    assert_eq!(hold["state"], "waiting");
+    assert_eq!(hold["owner"], "human");
+    assert_eq!(hold["next_action"], "Merge manually");
+    assert_eq!(hold["evidence"], "Unresolved provider hold");
+}
+
+#[test]
 fn intake_and_robustness_join_the_watchdog_when_they_start() {
     for (key, cadence) in [("intake", 1800), ("robustness", 900)] {
         let factory = Factory::new();

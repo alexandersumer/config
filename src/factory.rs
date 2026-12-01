@@ -41,6 +41,8 @@ enum Action {
     Status,
     /// Record or update an observable acceptance criterion.
     Put(Work),
+    /// Reconcile conflict repair from a fresh provider observation.
+    ObserveConflict(ConflictObservation),
     /// Attach a provider-confirmed merge to acceptance and close its merge check.
     SettleMerge(MergeProof),
     /// Read work records in priority and due order.
@@ -51,6 +53,8 @@ enum Action {
         state: Option<State>,
         #[arg(long)]
         due: bool,
+        #[arg(long)]
+        conflicts: bool,
         #[arg(long, default_value_t = 50)]
         limit: u32,
         #[arg(long, default_value_t = 0)]
@@ -205,6 +209,25 @@ enum Resolution {
     Reverting,
     Reverted,
     Superseded,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ConflictState {
+    Conflicting,
+    Clear,
+    Closed,
+}
+
+#[derive(Debug, Args)]
+struct ConflictObservation {
+    resource: String,
+    status: ConflictState,
+    #[arg(long)]
+    source_sha: String,
+    #[arg(long)]
+    target_sha: String,
+    #[arg(long)]
+    evidence: String,
 }
 
 #[derive(Debug, Args)]
@@ -435,12 +458,14 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         }
         Action::Status => status(tx, now),
         Action::Put(work) => put(tx, work, false, now),
+        Action::ObserveConflict(observation) => observe_conflict(tx, observation, now),
         Action::SettleMerge(proof) => settle_merge(tx, proof, now),
         Action::Admit(work) => put(tx, work, true, now),
         Action::List {
             repo,
             state,
             due,
+            conflicts,
             limit,
             offset,
         } => {
@@ -449,10 +474,11 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                  baseline,signal,decision,impact,corroboration FROM work
                  WHERE (?1 IS NULL OR repo=?1) AND (?2 IS NULL OR state=?2)
                  AND (NOT ?5 OR (due<=?6 AND state IN ('ready','active','waiting','blocked')))
+                 AND (NOT ?7 OR key GLOB 'pr:*:conflict')
                  ORDER BY CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
                  LIMIT ?3 OFFSET ?4",
             )?;
-            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now], |r| {
+            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts], |r| {
                 Ok(json!({"key":r.get::<_,String>(0)?,"repo":r.get::<_,String>(1)?,
                     "source":r.get::<_,String>(2)?,"criterion":r.get::<_,String>(3)?,
                     "owner":r.get::<_,String>(4)?,"next_action":r.get::<_,String>(5)?,
@@ -715,6 +741,97 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
         params![work.key,work.repo,source,work.criterion,work.owner,work.next_action,
             work.capability,work.due,state,work.evidence,admitted,now,work.baseline,work.signal,work.decision,work.impact,work.corroboration])?;
     Ok(json!({"key":work.key,"state":state,"admitted":admitted,"decision":decision}))
+}
+
+fn observe_conflict(
+    tx: &Transaction<'_>,
+    observation: ConflictObservation,
+    now: i64,
+) -> Result<Value> {
+    let parts: Vec<_> = observation.resource.split('/').collect();
+    let [provider, owner, repository, id] = parts.as_slice() else {
+        return Err("use pr:bitbucket/WORKSPACE/REPO/ID or pr:github/OWNER/REPO/ID".into());
+    };
+    let lane = match *provider {
+        "pr:bitbucket" => "merge-bitbucket",
+        "pr:github" => "merge-github",
+        _ => return Err("conflict observation requires a supported PR provider".into()),
+    };
+    let valid_slug = |slug: &str| {
+        !slug.is_empty()
+            && slug
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    };
+    if !valid_slug(owner) || !valid_slug(repository) || !id.parse::<u64>().is_ok_and(|n| n > 0) {
+        return Err("conflict observation requires a repository and positive PR number".into());
+    }
+    required(&observation.resource, 230)?;
+    required(&observation.evidence, 1000)?;
+    let revisions = [&observation.source_sha, &observation.target_sha];
+    if !revisions.iter().all(|sha| {
+        (12..=64).contains(&sha.len()) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }) {
+        return Err("source and target revisions must be Git commit hashes".into());
+    }
+    let signal = format!(
+        "{}/{}",
+        revisions[0].to_ascii_lowercase(),
+        revisions[1].to_ascii_lowercase()
+    );
+    let key = format!("{}:conflict", observation.resource);
+    let previous = tx
+        .query_row(
+            "SELECT state,signal,due FROM work WHERE key=?1",
+            [&key],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let evidence = format!("Source/target {signal}. {}", observation.evidence);
+    let (state, due) = match observation.status {
+        ConflictState::Conflicting => {
+            if let Some((state, Some(prior), due)) = &previous {
+                if prior == &signal && !matches!(state.as_str(), "verified" | "canceled") {
+                    return Ok(json!({"key":key,"state":state,"due":due}));
+                }
+            }
+            tx.execute(
+                "INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,updated,signal)
+                 VALUES (?1,?2,'explicit',?3,?4,?5,?6,?7,'ready',?8,0,?7,?9)
+                 ON CONFLICT(key) DO UPDATE SET owner=excluded.owner,next_action=excluded.next_action,
+                    capability=excluded.capability,due=excluded.due,state=excluded.state,
+                    evidence=excluded.evidence,updated=excluded.updated,signal=excluded.signal",
+                params![key, format!("{owner}/{repository}"), "Provider confirms the PR branch conflict is clear",
+                    lane, "Claim the PR, recheck both refs, merge the destination into the source, and verify provider mergeability",
+                    "Git branch repair and provider readback", now, evidence, signal],
+            )?;
+            ("ready", Some(now))
+        }
+        ConflictState::Clear | ConflictState::Closed => {
+            let Some((prior_state, _, _)) = previous else {
+                return Ok(json!({"key":key,"state":null,"due":null}));
+            };
+            if matches!(prior_state.as_str(), "verified" | "canceled") {
+                return Ok(json!({"key":key,"state":prior_state,"due":null}));
+            }
+            let state = match observation.status {
+                ConflictState::Clear => "verified",
+                _ => "canceled",
+            };
+            tx.execute(
+                "UPDATE work SET state=?2,evidence=?3,signal=?4,updated=?5 WHERE key=?1",
+                params![key, state, evidence, signal, now],
+            )?;
+            (state, None)
+        }
+    };
+    Ok(json!({"key":key,"state":state,"due":due}))
 }
 
 fn settle_merge(tx: &Transaction<'_>, proof: MergeProof, now: i64) -> Result<Value> {
