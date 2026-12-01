@@ -23,6 +23,10 @@ A clear/fix/iterate request ends only at provider-proven `green` or when a human
 
 A bounded wait is sized to the gate's expected remaining runtime, not a tight poll, and happens inside the turn: block on a watch command or a sleep-and-check loop, and hand it to a background job only on a host that resumes you by itself when the job exits. Ending the turn is not a wait. A gate with no provider progress well beyond its normal runtime is stuck: report `waiting` with gate, SHA, and elapsed time. New user input claiming CI changed is fresh evidence: end the wait, refresh the exact gate, and do not report from older data.
 
+## Explicit merge holds
+
+Read the current PR description and native tasks before classifying readiness. A dependency, release prerequisite, or manual merge instruction is an active gate until the named authority clears it on fresh, exact evidence. Keep these tasks open while doing independent fixes and CI work. A manual-merge task stays open for its named actor after all other gates clear.
+
 ## Provider reconciliation
 
 Current-sha red wins. Any merge-relevant `FAILED`, `ERROR`, rejected, or timed-out signal for the latest source SHA means `needs-local-fix` until proven stale, superseded by a newer green run of the same gate, or unrelated with evidence; pending or missing signals elsewhere do not override it. When surfaces disagree, query the exact gate and reconcile by SHA, gate name/key, build number/UUID, and completion time. If logs are unavailable but a current red summary exists, keep it as the active blocker and report the log-access gap.

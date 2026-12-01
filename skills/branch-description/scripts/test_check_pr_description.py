@@ -86,6 +86,10 @@ def skill_examples() -> list[tuple[str, str]]:
 def main() -> int:
     expect_pass("full_format", GOOD)
     expect_pass("opening_only", "Fix the broken install link in the README.\n")
+    expect_pass(
+        "merge_hold",
+        GOOD.replace("**Rollout:**", "**Merge hold:** Wait for Gateway PR #17 to merge. The release owner clears this.\n\n**Rollout:**"),
+    )
     expect_pass("repo_title_tags", GOOD, "[low-risk] [no-soak] " + TITLE)
     expect_pass(
         "breaking_change_footer",

@@ -20,7 +20,7 @@ DEFAULT_MAX_WORDS = 200
 MAX_OPENING_WORDS = 50
 MAX_LIST_ITEMS = 6
 MAX_ITEM_WORDS = 25
-LABELS = ("Why", "Changes", "Evidence", "Rollout", "Review", "Follow-up")
+LABELS = ("Why", "Changes", "Evidence", "Merge hold", "Rollout", "Review", "Follow-up")
 
 SUBJECT = re.compile(
     r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"

@@ -22,13 +22,19 @@ Non-default branches are normal publish sources. Never end with "PR not created"
 4. Determine the PR provider from the sole push URL. If fetch and push URLs point at incompatible providers or repositories so the review target is unsafe to identify, stop before PR creation and report it.
 5. The effective changes are the branch diff (commits on `HEAD` not in the destination, including local commits on the default branch before a publish branch exists) plus the working-tree diff. If both are empty, stop.
 6. Publish the coherent changes the user requested. When unrelated work is present, isolate the intended changes on a suitable branch or worktree and preserve the rest. Ask only when the intended scope cannot be determined.
-7. Write the PR title and body with `branch-description` from the combined effective changes, and keep them only after its `check_pr_description.py` check passes. The commit subject is that title without repository `[tag]` prefixes. Freeze this title/body pair for every provider path below.
+7. Write the PR title and body with `branch-description` from the combined effective changes, and keep them only after its `check_pr_description.py` check passes. The commit subject is that title without repository `[tag]` prefixes. Before opening a ready PR, determine whether it can merge as soon as its normal gates clear. Read the plan and any existing PR holds. Put active prerequisites and manual holds in the initial checked `**Merge hold:**` section, with the predecessor or authority, exact release condition, and who can clear it. Freeze this title/body pair for every provider path below.
 8. If HEAD is detached or on the destination/default branch, create a focused source branch at the current commit before committing, keeping existing commits and working-tree changes; pick an unused name without asking. Reuse a suitable existing branch or worktree when continuing its work. Never push directly to the destination branch.
 9. Stage intended working-tree changes, excluding unrelated files, and commit with the chosen subject. If there is nothing to commit but a branch diff exists, skip the commit.
 10. Push the source branch to `origin`, setting upstream if needed, then always create or report a ready-for-review PR to the resolved destination using the PR flow below.
 11. After the PR exists, run `clear-merge-blockers` on it. Its one loop fixes red CI and addresses unresolved review comments, including ones that arrive while CI runs, until CI is green on the latest SHA and nothing actionable remains, or an exact blocker remains. Do not rely on the host to watch CI or comments; it may not track the provider.
 
 Do not run tests or builds before publishing unless explicitly asked.
+
+## Merge holds
+
+Open a ready PR expecting it to merge as soon as its normal gates clear. For a held Bitbucket PR, include the hold in the create request itself. After creation, use the Bitbucket PR task commands to find or create one unresolved task for each distinct hold. Read back the saved body and unresolved tasks before treating the hold as installed. Keep manual merge separate from a dependency. Record the predecessor link, whether it must be merged or serving in a named environment, and the actor authorized to resolve the task. A manual task remains open for that actor after other gates clear.
+
+If ordering is correctness-critical, verify a provider-enforced gate that covers the interval from creation until the tasks are established. If the verified gate cannot cover that interval, publish the ready PR after its prerequisite clears. A description can direct the merge worker and does not stop other provider writers. When adding a hold to a queued PR, verify it leaves the provider queue. If the per-PR removal path is unavailable, immediately surface the PR, hold, and current queue state to its owner. Preserve the hold during description updates and do not resolve it as routine review feedback.
 
 ## PR flow
 
