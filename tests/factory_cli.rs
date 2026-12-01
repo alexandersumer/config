@@ -284,6 +284,141 @@ fn competing_writes_and_a_lost_response_reconcile_before_retry() {
 }
 
 #[test]
+fn settling_merge_preserves_the_acceptance_handoff_across_retries() {
+    let factory = Factory::new();
+    let merge = "pr:bitbucket/workspace/repository/12:merge";
+    let runtime = "pr:bitbucket/workspace/repository/12:runtime";
+    let put = |key, state, owner, action, evidence| {
+        factory.run(&[
+            "put",
+            key,
+            "--repo",
+            "workspace/repository",
+            "--source",
+            "explicit",
+            "--criterion",
+            "Verify terminal outcome",
+            "--owner",
+            owner,
+            "--next-action",
+            action,
+            "--capability",
+            "provider readback",
+            "--due",
+            "0",
+            "--state",
+            state,
+            "--evidence",
+            evidence,
+        ])
+    };
+    let source_sha = "aa01234567890123456789012345678901234567bb";
+    let merge_sha = "bb01234567890123456789012345678901234567aa";
+    let settle = [
+        "settle-merge",
+        merge,
+        "--acceptance",
+        runtime,
+        "--source-sha",
+        source_sha,
+        "--merge-sha",
+        merge_sha,
+        "--evidence",
+        "provider confirmed both revisions",
+    ];
+
+    put(
+        merge,
+        "waiting",
+        "merge-bitbucket",
+        "Read terminal merge",
+        "PR 12",
+    );
+    factory.fail(&settle, "record the acceptance check");
+    let waiting = factory.run(&["list", "--due"]);
+    assert_eq!(waiting["items"][0]["state"], "waiting");
+
+    put(
+        runtime,
+        "active",
+        "rollout",
+        "Verify the serving revision",
+        "Existing rollout evidence",
+    );
+    let resource = "pr:bitbucket/workspace/repository/12";
+    let claim = factory.claim(resource);
+    let receipt = factory.run(&[
+        "prepare",
+        &claim,
+        "merge",
+        "--expected",
+        source_sha,
+        "--observed",
+        source_sha,
+        "--intent",
+        "Submit the recorded PR to the merge queue",
+    ])["receipt"]
+        .to_string();
+    factory.run(&[
+        "resolve",
+        &receipt,
+        "applied",
+        "--evidence",
+        "Provider confirmed queued",
+    ]);
+    assert_eq!(
+        factory.run(&["list", "--due"])["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let readback = factory.run(&settle);
+    assert_eq!(readback["state"], "verified");
+    assert_eq!(factory.run(&settle), readback);
+
+    let current = factory.run(&["list"]);
+    let items = current["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let merge_check = items.iter().find(|item| item["key"] == merge).unwrap();
+    let acceptance = items.iter().find(|item| item["key"] == runtime).unwrap();
+    assert_eq!(merge_check["state"], "verified");
+    assert_eq!(acceptance["state"], "active");
+    assert_eq!(acceptance["owner"], "rollout");
+    assert_eq!(acceptance["next_action"], "Verify the serving revision");
+    let evidence = acceptance["evidence"].as_str().unwrap();
+    assert!(evidence.ends_with("Existing rollout evidence"));
+    assert_eq!(evidence.matches(merge_sha).count(), 1);
+
+    let mut mismatched = settle;
+    mismatched[7] = "abcdef123456789012345678901234567890abcd";
+    factory.fail(&mismatched, "already verified with different evidence");
+
+    let docs_only = "pr:bitbucket/workspace/repository/13:merge";
+    put(
+        docs_only,
+        "waiting",
+        "merge-bitbucket",
+        "Read terminal merge",
+        "PR 13",
+    );
+    let doc_proof = [
+        "settle-merge",
+        docs_only,
+        "--release-at-merge",
+        "--source-sha",
+        source_sha,
+        "--merge-sha",
+        merge_sha,
+        "--evidence",
+        "provider confirmed the documentation merge",
+    ];
+    assert_eq!(factory.run(&doc_proof)["state"], "verified");
+    assert!(factory.run(&doc_proof)["acceptance"].is_null());
+}
+
+#[test]
 fn prepare_rechecks_claim_expiry_after_waiting_for_the_write_lock() {
     let factory = Factory::new();
     let resource = "chat:host/1";

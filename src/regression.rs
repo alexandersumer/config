@@ -50,6 +50,8 @@ pub(crate) fn run_regression_tests() -> Result<()> {
     test_one_clear_sentence_skill_rewrites_recent_context()?;
     test_clear_merge_blockers_ci_green_gate_helper()?;
     test_branch_description_check_helper()?;
+    let factory_scripts = config_root_from_exe()?.join("scripts/software-factory");
+    run_command(&factory_scripts, "python3", &["test_factory_workers.py"])?;
     test_pr_writing_skills_use_branch_description()?;
     test_mutating_skill_write_boundaries()?;
     test_delivery_skills_keep_working_until_done()?;

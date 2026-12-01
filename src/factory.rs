@@ -41,6 +41,8 @@ enum Action {
     Status,
     /// Record or update an observable acceptance criterion.
     Put(Work),
+    /// Attach a provider-confirmed merge to acceptance and close its merge check.
+    SettleMerge(MergeProof),
     /// Read work records in priority and due order.
     List {
         #[arg(long)]
@@ -203,6 +205,23 @@ enum Resolution {
     Reverting,
     Reverted,
     Superseded,
+}
+
+#[derive(Debug, Args)]
+struct MergeProof {
+    merge_check: String,
+    /// The existing acceptance check for this pull request.
+    #[arg(long, required_unless_present = "release_at_merge")]
+    acceptance: Option<String>,
+    /// This pull request reaches its acceptance boundary at merge.
+    #[arg(long, conflicts_with = "acceptance")]
+    release_at_merge: bool,
+    #[arg(long)]
+    source_sha: String,
+    #[arg(long)]
+    merge_sha: String,
+    #[arg(long)]
+    evidence: String,
 }
 
 #[derive(Debug, Args)]
@@ -416,6 +435,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         }
         Action::Status => status(tx, now),
         Action::Put(work) => put(tx, work, false, now),
+        Action::SettleMerge(proof) => settle_merge(tx, proof, now),
         Action::Admit(work) => put(tx, work, true, now),
         Action::List {
             repo,
@@ -695,6 +715,69 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
         params![work.key,work.repo,source,work.criterion,work.owner,work.next_action,
             work.capability,work.due,state,work.evidence,admitted,now,work.baseline,work.signal,work.decision,work.impact,work.corroboration])?;
     Ok(json!({"key":work.key,"state":state,"admitted":admitted,"decision":decision}))
+}
+
+fn settle_merge(tx: &Transaction<'_>, proof: MergeProof, now: i64) -> Result<Value> {
+    for revision in [&proof.source_sha, &proof.merge_sha] {
+        if !matches!(revision.len(), 12..=64)
+            || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err("source and merge revisions must be Git commit hashes".into());
+        }
+    }
+    required(&proof.evidence, 1000)?;
+    let prefix = format!(
+        "Merged {} from source {}.",
+        proof.merge_sha.to_ascii_lowercase(),
+        proof.source_sha.to_ascii_lowercase()
+    );
+    let (repo, merge_state, previous): (String, String, String) = tx
+        .query_row(
+            "SELECT repo,state,evidence FROM work WHERE key=?1",
+            [&proof.merge_check],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+        .ok_or("record the terminal merge check before settling it")?;
+    if merge_state == "canceled" || merge_state == "verified" && !previous.starts_with(&prefix) {
+        return Err("merge check is canceled or already verified with different evidence".into());
+    }
+    if let Some(acceptance) = &proof.acceptance {
+        if acceptance == &proof.merge_check {
+            return Err("merge and acceptance checks need separate keys".into());
+        }
+        let prior: String = tx
+            .query_row(
+                "SELECT evidence FROM work WHERE key=?1 AND repo=?2 AND state<>'canceled'",
+                params![acceptance, repo],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(
+                "record the acceptance check in the same repository before settling the merge",
+            )?;
+        if !prior.starts_with(&prefix) {
+            let evidence = format!("{prefix} {prior}");
+            required(&evidence, 1200)?;
+            tx.execute(
+                "UPDATE work SET evidence=?2,updated=?3 WHERE key=?1",
+                params![acceptance, evidence, now],
+            )?;
+        }
+    }
+    if merge_state != "verified" {
+        let evidence = format!("{prefix} {}", proof.evidence);
+        tx.execute(
+            "UPDATE work SET state='verified',evidence=?2,updated=?3 WHERE key=?1",
+            params![proof.merge_check, evidence, now],
+        )?;
+    }
+    Ok(json!({
+        "merge_check": proof.merge_check,
+        "acceptance": proof.acceptance,
+        "merge_sha": proof.merge_sha,
+        "state": "verified"
+    }))
 }
 
 fn claim(
