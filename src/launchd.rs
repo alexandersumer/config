@@ -99,41 +99,76 @@ fn launchctl(arguments: &[&std::ffi::OsStr]) -> Result<std::process::Output> {
         .map_err(|error| format!("cannot run launchctl: {error}"))
 }
 
-fn service() -> (String, String) {
+fn service(label: &str) -> (String, String) {
     let domain = format!("gui/{}", unsafe { libc::getuid() });
-    let service = format!("{domain}/{LABEL}");
+    let service = format!("{domain}/{label}");
     (domain, service)
 }
 
 fn loaded() -> Result<bool> {
-    let (_, service) = service();
+    let (_, service) = service(LABEL);
+    is_loaded(&service)
+}
+
+fn is_loaded(service: &str) -> Result<bool> {
     Ok(launchctl(&["print".as_ref(), service.as_ref()])?
         .status
         .success())
 }
 
-/// Load the agent now; without a login session it loads at the next login.
-fn load(plist: &Path, changed: bool) -> Result<()> {
-    let (domain, service) = service();
-    if loaded()? {
-        if !changed {
-            return Ok(());
-        }
-        launchctl(&["bootout".as_ref(), service.as_ref()])?;
-        // Removal finishes asynchronously, and loading over it fails.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while loaded()? && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+fn unload(service: &str, label: &str) -> Result<()> {
+    let removed = launchctl(&["bootout".as_ref(), service.as_ref()])?;
+    if !removed.status.success() {
+        return Err(format!(
+            "cannot unload {label}: {}",
+            String::from_utf8_lossy(&removed.stderr).trim()
+        ));
     }
-    let output = launchctl(&["bootstrap".as_ref(), domain.as_ref(), plist.as_os_str()])?;
-    if output.status.success() {
-        println!("Loaded launch agent -> {LABEL}");
-    } else {
-        println!(
-            "Launch agent loads at next login ({})",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while is_loaded(service)? {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("timed out unloading {label}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// Reload a configured job so launchd uses the installed executable's identity.
+pub(crate) fn refresh(home: &Path, label: &str, plist: &Path) -> Result<()> {
+    if !account_home(home) {
+        return Ok(());
+    }
+    let (domain, service) = service(label);
+    let registration = launchctl(&["print".as_ref(), service.as_ref()])?;
+    let loaded = registration.status.success();
+    if !loaded
+        && !launchctl(&["print".as_ref(), domain.as_ref()])?
+            .status
+            .success()
+    {
+        return Ok(());
+    }
+    if loaded {
+        let expected_path = plist.canonicalize().map_err(|error| error.to_string())?;
+        let registered_path = String::from_utf8_lossy(&registration.stdout)
+            .lines()
+            .find_map(|line| line.trim_start().strip_prefix("path = "))
+            .and_then(|path| Path::new(path).canonicalize().ok());
+        if registered_path.as_ref() != Some(&expected_path) {
+            return Err(format!("{label} is loaded from an unrelated definition"));
+        }
+        unload(&service, label)?;
+    }
+    let added = launchctl(&["bootstrap".as_ref(), domain.as_ref(), plist.as_os_str()])?;
+    if !added.status.success() {
+        return Err(format!(
+            "cannot reload {label}: {}",
+            String::from_utf8_lossy(&added.stderr).trim()
+        ));
+    }
+    if !is_loaded(&service)? {
+        return Err(format!("{label} was not visible after loading"));
     }
     Ok(())
 }
@@ -187,10 +222,7 @@ pub(crate) fn install(home: &Path) -> Result<()> {
         staged.persist(&target).map_err(|error| error.to_string())?;
         println!("Installed launch agent -> {}", target.display());
     }
-    if account_home(home) {
-        load(&target, changed)?;
-    }
-    Ok(())
+    refresh(home, LABEL, &target)
 }
 
 /// Read-only drift report for `workctl doctor --managed`.

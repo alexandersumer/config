@@ -1,6 +1,6 @@
 //! Local work and side-effect receipts shared by the Codex delivery schedules.
 
-mod watchdog;
+pub(crate) mod watchdog;
 
 use clap::{Args, Subcommand, ValueEnum};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -137,7 +137,7 @@ enum Lane {
 
 const LANES: [(Lane, i64); 8] = [
     (Lane::Resume, 1800),
-    (Lane::Review, 900),
+    (Lane::Review, 1800),
     (Lane::MergeBitbucket, 900),
     (Lane::MergeGithub, 900),
     (Lane::Rollout, 1800),

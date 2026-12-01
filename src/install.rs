@@ -625,6 +625,8 @@ fn install_workctl(home: &Path) -> Result<()> {
     verify_config_tools_binary_target(&source, &internal)?;
     let legacy = owned_legacy(home, &source)?;
     crate::launchd::pending(home)?;
+    let watchdog =
+        crate::factory::watchdog::installed_agent(home).map_err(|error| error.to_string())?;
     let completion = home.join(".local/share/zsh/site-functions/_workctl");
     match fs::symlink_metadata(&completion) {
         Ok(m)
@@ -675,7 +677,11 @@ fn install_workctl(home: &Path) -> Result<()> {
     }
     println!("Installed workctl -> {}", target.display());
     println!("Installed zsh completion -> {}", completion.display());
-    crate::launchd::install(home)
+    let docker_agent = crate::launchd::install(home);
+    let factory_agent = watchdog
+        .map(|plist| crate::launchd::refresh(home, crate::factory::watchdog::LABEL, &plist))
+        .transpose();
+    docker_agent.and(factory_agent.map(|_| ()))
 }
 
 fn validate_config_skills(config_root: &Path) -> Result<()> {

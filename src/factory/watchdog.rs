@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const LABEL: &str = "io.github.alexandersumer.workctl.software-factory";
+pub(crate) const LABEL: &str = "io.github.alexandersumer.workctl.software-factory";
 const APPLESCRIPT: &str = r#"on run argv
     display notification (item 1 of argv) with title "Software factory"
 end run"#;
@@ -70,6 +70,51 @@ fn definition(workspace: &Path, executable: &Path) -> Result<String> {
 </plist>
 "#
     ))
+}
+
+/// The watchdog is opt-in. Refresh only the existing definition owned by workctl.
+pub(crate) fn installed_agent(home: &Path) -> Result<Option<PathBuf>> {
+    if !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+    let path = home
+        .join("Library/LaunchAgents")
+        .join(format!("{LABEL}.plist"));
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            return Err(format!("{} is not a regular watchdog definition", path.display()).into())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let workspace = Command::new("/usr/bin/plutil")
+        .args([
+            "-extract",
+            "ProgramArguments.3",
+            "raw",
+            "-expect",
+            "string",
+            "-n",
+            "-o",
+            "-",
+        ])
+        .arg(&path)
+        .output()?;
+    if !workspace.status.success() {
+        return Err(format!("{} does not name a watchdog workspace", path.display()).into());
+    }
+    let workspace = PathBuf::from(String::from_utf8(workspace.stdout)?);
+    if !workspace.is_absolute()
+        || fs::read_to_string(&path)? != definition(&workspace, &home.join(".local/bin/workctl"))?
+    {
+        return Err(format!(
+            "{} differs from the managed watchdog definition",
+            path.display()
+        )
+        .into());
+    }
+    Ok(Some(path))
 }
 
 pub(super) fn run(workspace: &Path, command: Action, now: i64) -> Result<Value> {
@@ -226,26 +271,8 @@ fn install(workspace: &Path) -> Result<Value> {
         }
         Err(error) => return Err(error.into()),
     }
-    let domain = format!("gui/{uid}");
-    let service = format!("{domain}/{LABEL}");
-    let loaded = Command::new("/bin/launchctl")
-        .args(["print", &service])
-        .output()?
-        .status
-        .success();
-    if !loaded {
-        let result = Command::new("/bin/launchctl")
-            .args(["bootstrap", &domain])
-            .arg(&path)
-            .output()?;
-        if !result.status.success() {
-            return Err(format!(
-                "cannot load watchdog: {}",
-                String::from_utf8_lossy(&result.stderr).trim()
-            )
-            .into());
-        }
-    }
+    crate::launchd::refresh(&home, LABEL, &path)?;
+    let service = format!("gui/{uid}/{LABEL}");
     if !Command::new("/bin/launchctl")
         .args(["print", &service])
         .output()?
@@ -271,6 +298,29 @@ fn account_home(uid: libc::uid_t) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_opted_in_managed_watchdog_is_refreshed() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        assert_eq!(installed_agent(root).unwrap(), None);
+        let path = root
+            .join("Library/LaunchAgents")
+            .join(format!("{LABEL}.plist"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let workspace = root.join("research & development");
+        let binary = root.join(".local/bin/workctl");
+        fs::write(&path, definition(&workspace, &binary).unwrap()).unwrap();
+        assert_eq!(installed_agent(root).unwrap(), Some(path.clone()));
+
+        fs::write(
+            &path,
+            definition(&workspace, &root.join("other-workctl")).unwrap(),
+        )
+        .unwrap();
+        assert!(installed_agent(root).is_err());
+    }
 
     fn tick_with_notice(workspace: &Path, now: i64) -> (Value, Option<String>) {
         let mut notice = None;

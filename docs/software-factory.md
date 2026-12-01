@@ -46,7 +46,7 @@ When the approved rollback trigger fires, use `resolve reverting` to record the 
 
 ## Monitor and cut over
 
-Read `status` for complete coverage, failures, missed intervals, overdue work, and unresolved write receipts. A recent failed or partial scan stays degraded. A worker that stops finishing runs becomes overdue after two nominal intervals. In shadow mode, record evidence alongside the current automation. Reconcile existing pending dispatches and operations first. Switch one producer at a time and retain its prior prompt and receipts until scheduled handoffs are verified.
+Read `status` for complete coverage, failures, missed intervals, overdue work, and unresolved write receipts. A recent failed or partial scan stays degraded. A worker that stops finishing runs becomes overdue after two nominal intervals. Review teammate PRs runs every 30 minutes and becomes overdue after 60 minutes without a finished pass. In shadow mode, record evidence alongside the current automation. Reconcile existing pending dispatches and operations first. Switch one producer at a time and retain its prior prompt and receipts until scheduled handoffs are verified.
 
 A delivered chat follow-up only confirms delivery. Keep its criterion with an owner, a concrete next action, and a due check. Look for the first observable action when the follow-up ends. If it ended idle without taking an authorized action that is still due, retry on a later pass after reconciling the first dispatch and checking current ownership. A pending external gate needs a named watcher and a due provider check. Once that watcher accepts the handoff, the origin chat can finish its independent work.
 

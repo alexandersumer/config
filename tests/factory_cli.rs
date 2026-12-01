@@ -75,6 +75,32 @@ fn lane<'a>(report: &'a Value, key: &str) -> &'a Value {
 }
 
 #[test]
+fn review_watchdog_uses_the_half_hour_schedule() {
+    let factory = Factory::new();
+    let run = factory.start("review");
+    factory.run(&[
+        "finish",
+        &run,
+        "complete",
+        "--scanned",
+        "0",
+        "--eligible",
+        "0",
+    ]);
+    let db = factory.db();
+    for (elapsed, expected) in [(45 * 60, "healthy"), (61 * 60, "overdue")] {
+        db.execute(
+            "UPDATE runs SET started=unixepoch()-?1,ended=unixepoch()-?1 WHERE id=?2",
+            rusqlite::params![elapsed, run],
+        )
+        .unwrap();
+        let report = factory.run(&["watchdog", "tick"]);
+        assert_eq!(lane(&report, "review")["state"], expected);
+        assert_eq!(lane(&report, "review")["cadence_seconds"], 1800);
+    }
+}
+
+#[test]
 fn a_destination_change_reopens_conflict_repair_without_releasing_the_merge_hold() {
     let factory = Factory::new();
     let pr = "pr:bitbucket/workspace/repository/12";
