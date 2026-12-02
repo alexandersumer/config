@@ -559,47 +559,32 @@ pub(crate) fn install_workctl_command(args: &[String]) -> Result<()> {
     let home = parse_home_arg(args)?;
     install_workctl(&home)
 }
-const LEGACY_INSTALLER: &str = "config-tools";
-const LEGACY_INSTALLER_MARKER: &[u8] = b"Usage: config-tools";
-
-fn legacy_binary(home: &Path, name: &str) -> Result<Option<(PathBuf, Vec<u8>)>> {
-    let target = home.join(".local/bin").join(name);
-    match fs::symlink_metadata(&target) {
-        Ok(metadata) if metadata.is_file() && is_executable_file(&metadata) => {
-            let bytes = fs::read(&target)
-                .map_err(|err| format!("{}: cannot read legacy binary: {err}", target.display()))?;
-            Ok(Some((target, bytes)))
-        }
-        Ok(_) => Err(format!(
+fn owned_legacy(home: &Path, source: &Path) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    let target = home.join(".local/bin/reset_to_origin");
+    let metadata = match fs::symlink_metadata(&target) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !metadata.is_file() || !is_executable_file(&metadata) {
+        return Err(format!(
             "{}: legacy entry is not an owned executable; preserve it and resolve manually",
             target.display()
-        )),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(format!("{}: {err}", target.display())),
+        ));
     }
-}
-
-fn owned_legacy_binaries(home: &Path, source: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>> {
-    let installer = legacy_binary(home, LEGACY_INSTALLER)?;
-    let reset = legacy_binary(home, "reset_to_origin")?;
-    if installer.is_none() && reset.is_none() {
-        return Ok(Vec::new());
+    let bytes = fs::read(&target).map_err(|e| e.to_string())?;
+    let source_bytes = fs::read(source).map_err(|e| e.to_string())?;
+    let old = home.join(".local/bin/workstation-tools");
+    let matches_old = fs::symlink_metadata(&old)
+        .is_ok_and(|m| m.is_file() && is_executable_file(&m))
+        && fs::read(&old).is_ok_and(|b| b == bytes && is_probably_workstation_tools_binary(&b));
+    if bytes != source_bytes && !matches_old {
+        return Err(format!(
+            "{}: cannot prove legacy ownership; preserve it and resolve manually",
+            target.display()
+        ));
     }
-    let source_bytes = fs::read(source).map_err(|err| format!("{}: {err}", source.display()))?;
-    for (path, bytes) in installer.iter().chain(&reset) {
-        let owned = *bytes == source_bytes
-            || installer.as_ref().is_some_and(|(_, previous)| {
-                bytes == previous && has_binary_marker(previous, LEGACY_INSTALLER_MARKER)
-            });
-        if !owned {
-            return Err(format!(
-                "{}: cannot prove legacy ownership; preserve it and resolve manually",
-                path.display()
-            ));
-        }
-    }
-    // Remove reset first so an interrupted migration can still verify its predecessor.
-    Ok(reset.into_iter().chain(installer).collect())
+    Ok(Some((target, bytes)))
 }
 fn atomic_copy(source: &Path, target: &Path) -> Result<()> {
     use std::io::Write;
@@ -638,7 +623,7 @@ fn install_workctl(home: &Path) -> Result<()> {
     verify_workstation_tools_binary_target(&source, &target)?;
     let internal = home.join(".local/bin/workstation-tools");
     verify_workstation_tools_binary_target(&source, &internal)?;
-    let legacy = owned_legacy_binaries(home, &source)?;
+    let legacy = owned_legacy(home, &source)?;
     crate::launchd::pending(home)?;
     let watchdog =
         crate::factory::watchdog::installed_agent(home).map_err(|error| error.to_string())?;
@@ -679,7 +664,7 @@ fn install_workctl(home: &Path) -> Result<()> {
     // Update the managed installer too, so its old reset dispatch cannot survive cutover.
     install_workstation_tools_binary(home)?;
     // Only remove a byte-verified predecessor after the new binary is installed.
-    for (legacy, expected) in legacy {
+    if let Some((legacy, expected)) = legacy {
         let metadata = fs::symlink_metadata(&legacy).map_err(|e| e.to_string())?;
         if !metadata.is_file() || fs::read(&legacy).map_err(|e| e.to_string())? != expected {
             return Err(format!(
@@ -763,9 +748,7 @@ fn verify_workstation_tools_binary_target(source: &Path, target: &Path) -> Resul
                 format!("{}: cannot read existing workstation-tools binary: {err}", target.display())
             })?;
             if target_bytes == source_bytes
-                || (is_executable_file(&metadata)
-                    && (is_probably_workstation_tools_binary(&target_bytes)
-                        || has_binary_marker(&target_bytes, LEGACY_INSTALLER_MARKER)))
+                || (is_executable_file(&metadata) && is_probably_workstation_tools_binary(&target_bytes))
             {
                 Ok(())
             } else {
@@ -817,10 +800,6 @@ fn is_executable_file(_metadata: &fs::Metadata) -> bool {
 }
 
 fn is_probably_workstation_tools_binary(bytes: &[u8]) -> bool {
-    has_binary_marker(bytes, b"workstation-tools")
-}
-
-fn has_binary_marker(bytes: &[u8], marker: &[u8]) -> bool {
     let native = bytes.starts_with(b"\x7fELF")
         || [
             b"\xcf\xfa\xed\xfe".as_slice(),
@@ -829,7 +808,10 @@ fn has_binary_marker(bytes: &[u8], marker: &[u8]) -> bool {
         ]
         .iter()
         .any(|magic| bytes.starts_with(magic));
-    native && bytes.windows(marker.len()).any(|window| window == marker)
+    native
+        && bytes
+            .windows(b"workstation-tools".len())
+            .any(|w| w == b"workstation-tools")
 }
 
 struct SkillLinkPlan {
@@ -1536,13 +1518,9 @@ pub(crate) fn workctl_diagnostics(home: &Path) -> Result<Vec<String>> {
         Ok(_) => errors.push("managed workctl completion is not a regular file".into()),
         Err(e) => errors.push(format!("managed workctl completion unavailable: {e}")),
     }
-    match owned_legacy_binaries(home, &env::current_exe().map_err(|e| e.to_string())?) {
-        Ok(entries) => errors.extend(entries.into_iter().map(|(path, _)| {
-            format!(
-                "{}: retired managed binary remains; reinstall",
-                path.display()
-            )
-        })),
+    match owned_legacy(home, &env::current_exe().map_err(|e| e.to_string())?) {
+        Ok(Some(_)) => errors.push("retired managed reset_to_origin entry remains".into()),
+        Ok(None) => {}
         Err(e) => errors.push(e),
     }
     errors.extend(crate::launchd::diagnostics(home)?);

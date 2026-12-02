@@ -836,7 +836,7 @@ fn atomic_install_migrates_owned_files_preserves_foreign_files_and_works_in_fres
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join(".local/bin");
     fs::create_dir_all(&bin).unwrap();
-    for n in ["config-tools", "reset_to_origin"] {
+    for n in ["workstation-tools", "reset_to_origin"] {
         fs::copy(env!("CARGO_BIN_EXE_workstation-tools"), bin.join(n)).unwrap();
     }
     let install = || {
@@ -858,7 +858,6 @@ fn atomic_install_migrates_owned_files_preserves_foreign_files_and_works_in_fres
         assert_eq!(fs::read(bin.join(name)).unwrap(), expected);
     }
     assert!(!bin.join("reset_to_origin").exists());
-    assert!(!bin.join("config-tools").exists());
     let completion = home.path().join(".local/share/zsh/site-functions/_workctl");
     let generated = Command::new(BIN)
         .args(["completions", "zsh"])
@@ -934,17 +933,15 @@ fn atomic_install_migrates_owned_files_preserves_foreign_files_and_works_in_fres
     assert!(out.status.success(), "{}", text(&out));
     let out = install();
     assert!(out.status.success(), "{}", text(&out));
-    for name in ["config-tools", "reset_to_origin"] {
-        let path = bin.join(name);
-        let foreign = "#!/bin/sh\necho foreign\n";
-        fs::write(&path, foreign).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        let out = install();
-        assert!(!out.status.success());
-        assert!(text(&out).contains("cannot prove legacy ownership"));
-        assert_eq!(fs::read_to_string(&path).unwrap(), foreign);
-        fs::remove_file(path).unwrap();
-    }
+    let path = bin.join("reset_to_origin");
+    let foreign = "#!/bin/sh\necho foreign\n";
+    fs::write(&path, foreign).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = install();
+    assert!(!out.status.success());
+    assert!(text(&out).contains("cannot prove legacy ownership"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), foreign);
+    fs::remove_file(path).unwrap();
     fs::remove_file(bin.join("workctl")).unwrap();
     symlink("foreign", bin.join("workctl")).unwrap();
     assert!(!install().status.success());

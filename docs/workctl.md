@@ -42,9 +42,9 @@ Binary replacement is atomic. The installer checks managed-file ownership before
 replacing files and creates completion directories with permissions accepted by
 zsh. Use `--home PATH` to install into an isolated home.
 
-The installer removes retired entry points after it verifies their ownership
-and installs the current binaries. Unknown files and symlinks block migration
-and remain untouched. The installer does not rewrite
+The retired `~/.local/bin/reset_to_origin` is removed only when its bytes match
+the current installer or the previous managed `workstation-tools` binary. Unknown files
+and symlinks block migration and remain untouched. The installer does not rewrite
 shell startup files. The repository's zsh configuration removes retired aliases
 and functions and refreshes command hashes when loaded.
 
