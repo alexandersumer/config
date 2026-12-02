@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+const GUIDE: &str = include_str!("../docs/software-factory.md");
+
 #[derive(Debug, Args)]
 pub(crate) struct Options {
     #[arg(long)]
@@ -386,11 +388,10 @@ fn open(workspace: &Path, timestamp: i64) -> Result<Connection> {
 
 pub(crate) fn run(options: Options, json_output: bool) -> u8 {
     if matches!(options.command, Action::Guide) {
-        let guide = include_str!("../docs/software-factory.md");
         if json_output {
-            return crate::presentation::json(&json!({"guide":guide}));
+            return crate::presentation::json(&json!({"guide":GUIDE}));
         }
-        print!("{guide}");
+        print!("{GUIDE}");
         return 0;
     }
     match execute(options) {
@@ -430,12 +431,23 @@ fn execute(options: Options) -> Result<Value> {
 fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
     match command {
         Action::Begin { lane } => {
+            let merge = matches!(lane, Lane::MergeBitbucket | Lane::MergeGithub);
             let lane = name(lane);
             tx.execute(
                 "INSERT INTO runs(lane, started) VALUES (?1,?2)",
                 params![lane, now],
             )?;
-            Ok(json!({"run":tx.last_insert_rowid(),"lane":lane}))
+            let mut run = json!({"run":tx.last_insert_rowid(),"lane":lane});
+            if merge {
+                let policy = GUIDE
+                    .split_once("\n## Drive PRs to merge\n\n")
+                    .and_then(|(_, section)| section.split_once("\n### "))
+                    .map(|(policy, _)| policy.trim())
+                    .filter(|policy| !policy.is_empty())
+                    .ok_or("the factory guide is missing its merge policy")?;
+                run["merge_policy"] = json!(policy);
+            }
+            Ok(run)
         }
         Action::Finish {
             run,

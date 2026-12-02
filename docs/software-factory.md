@@ -34,11 +34,13 @@ For Bitbucket PR writes, reuse a verified branch-settings baseline from the work
 
 ## Drive PRs to merge
 
-List candidates cheaply and inspect each only far enough to take its next action. Check known at-risk queued PRs first. Merge or queue ready PRs as soon as their current head is verified, bottom-up for stacks. Scan coverage and due readbacks run alongside delivery. A PR waiting for hosted CI, credentials, or a human gets a due check while independent work continues.
+List candidates cheaply and inspect each only far enough to take its next action. Check known at-risk queued PRs first. Merge or queue ready PRs as soon as their current head is verified, bottom-up for stacks. Scan coverage and due readbacks run alongside delivery. Give a PR waiting for CI, access, or a person a due check while independent work continues. Scheduled passes leave queued merges and running checks due for the next readback and finish once immediate work is done.
 
 A ready PR clears the provider's required gates on its current head, with any material findings addressed and any fix published. Retain provider-valid approvals when replying without changing the head. An active request for changes, unresolved material finding, required task, or explicit merge hold still blocks merge. Immediately before submission, check the exact head, required gates, description, native tasks, and queue state. Use the provider's expected-head guard or verified branch safeguards, then verify the result.
 
 Fix material blockers on the existing PR and push after focused checks and the repository's hooks pass. Batch related fixes when ready together. Open a follow-up for a material correction after the original has merged or for a separately authorized deliverable.
+
+### Merge holds and terminal readback
 
 An explicit merge hold stays in force until its named authority verifies the release condition. A manual merge hold is independent of dependencies. For a newly held queued PR, confirm per-PR removal at the provider or report the exact queue state to the owner. Verify source-head enforcement in the approval operation itself before approving automatically. Where it is unavailable, finish the review and hand off the exact reviewed head once per PR and head.
 

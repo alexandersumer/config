@@ -75,6 +75,25 @@ fn lane<'a>(report: &'a Value, key: &str) -> &'a Value {
 }
 
 #[test]
+fn starting_a_merge_run_delivers_current_policy_to_its_worker() {
+    let factory = Factory::new();
+    for lane in ["merge-bitbucket", "merge-github"] {
+        let run = factory.run(&["begin", lane]);
+        assert_eq!(run["lane"], lane);
+        let policy = run["merge_policy"]
+            .as_str()
+            .expect("merge policy at run start");
+        assert!(
+            policy.contains("Merge or queue ready PRs as soon as their current head is verified")
+        );
+        assert!(policy.contains("Retain provider-valid approvals"));
+        assert!(policy.contains("explicit merge hold"));
+        assert!(policy.contains("leave queued merges and running checks due"));
+    }
+    assert!(factory.run(&["begin", "resume"])["merge_policy"].is_null());
+}
+
+#[test]
 fn review_watchdog_uses_the_half_hour_schedule() {
     let factory = Factory::new();
     let run = factory.start("review");
