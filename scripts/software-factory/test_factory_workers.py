@@ -18,6 +18,23 @@ MINUTE = 60_000
 
 
 class ResumeTests(unittest.TestCase):
+    def test_directly_authorized_work_does_not_wait_for_intake_scoring(self):
+        queue = RESUME["queue"]
+        record = {
+            "state": "ready", "key": "direct-fix", "due": NOW, "owner": "resume",
+            "source": "explicit", "criterion": "The reported regression is fixed",
+            "next_action": "Reproduce the failure", "evidence": "User request",
+        }
+        unmeasured = {**record, "key": "discovered", "source": "jira", "admitted": True}
+
+        def factory(_workspace, *args):
+            return {"items": [record, unmeasured] if args[4] == "ready" else []}
+
+        with patch.dict(queue.__globals__, factory=factory), patch.object(RESUME["time"], "time", return_value=NOW):
+            result = queue("/fixture", "start")
+        self.assertEqual(result["runnable"], [record])
+        self.assertEqual(result["needs_readiness"], [unmeasured])
+
     def test_due_gate_visible_while_builder_has_active_work(self):
         queue = RESUME["queue"]
         reserve = RESUME["reserve"]

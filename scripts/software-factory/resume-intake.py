@@ -77,7 +77,9 @@ def order(item):
 
 
 def runnable(item):
-    return (item["source"] == "explicit" or item.get("admitted") is True) and all(
+    if item["source"] == "explicit":
+        return True
+    return item.get("admitted") is True and all(
         isinstance(item.get(field), str) and item[field].strip() for field in OUTCOME_FIELDS
     )
 

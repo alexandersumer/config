@@ -51,6 +51,9 @@ enum Action {
     List {
         #[arg(long)]
         repo: Option<String>,
+        /// Match criteria for one canonical pull request resource.
+        #[arg(long)]
+        pr: Option<String>,
         #[arg(long)]
         owner: Option<String>,
         #[arg(long)]
@@ -496,6 +499,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         Action::Admit(work) => put(tx, work, true, now),
         Action::List {
             repo,
+            pr,
             owner,
             owner_prefix,
             capability,
@@ -505,6 +509,12 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             limit,
             offset,
         } => {
+            let pr_scope = pr
+                .map(|resource| {
+                    pr_resource(&resource).map(|(repo, _)| (format!("{resource}:"), repo))
+                })
+                .transpose()?;
+            let (pr_prefix, pr_repo) = pr_scope.unzip();
             let mut query = tx.prepare(
                 "SELECT key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,
                  baseline,signal,decision,impact,corroboration FROM work
@@ -514,10 +524,12 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                  AND (?8 IS NULL OR owner=?8)
                  AND (?9 IS NULL OR capability=?9)
                  AND (?10 IS NULL OR substr(owner,1,length(?10))=?10)
-                 ORDER BY CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
+                 AND (?11 IS NULL OR (substr(key,1,length(?11))=?11 AND repo=?12))
+                 ORDER BY CASE WHEN ?5 AND state IN ('waiting','blocked') THEN 1 ELSE 0 END,
+                          CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
                  LIMIT ?3 OFFSET ?4",
             )?;
-            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability,owner_prefix], |r| {
+            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability,owner_prefix,pr_prefix,pr_repo], |r| {
                 Ok(json!({"key":r.get::<_,String>(0)?,"repo":r.get::<_,String>(1)?,
                     "source":r.get::<_,String>(2)?,"criterion":r.get::<_,String>(3)?,
                     "owner":r.get::<_,String>(4)?,"next_action":r.get::<_,String>(5)?,
@@ -1029,7 +1041,8 @@ fn settle_merge(tx: &Transaction<'_>, proof: MergeProof, now: i64) -> Result<Val
             let evidence = format!("{prefix} {prior}");
             required(&evidence, 1200)?;
             tx.execute(
-                "UPDATE work SET evidence=?2,updated=?3 WHERE key=?1",
+                "UPDATE work SET evidence=?2,updated=?3,
+                 due=CASE WHEN state='waiting' THEN min(due,?3) ELSE due END WHERE key=?1",
                 params![acceptance, evidence, now],
             )?;
         }

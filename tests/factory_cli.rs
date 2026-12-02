@@ -632,6 +632,7 @@ fn settling_merge_preserves_the_acceptance_handoff_across_retries() {
     wrong_pr[3] = other_runtime;
     factory.fail(&wrong_pr, "must belong to the same pull request");
     let after_mismatch = factory.run(&["list", "--due"]);
+    assert_eq!(after_mismatch["items"][0]["key"], other_runtime);
     assert!(after_mismatch["items"]
         .as_array()
         .unwrap()
@@ -642,6 +643,9 @@ fn settling_merge_preserves_the_acceptance_handoff_across_retries() {
         .unwrap()
         .iter()
         .any(|row| row["key"] == other_runtime && row["evidence"] == "PR 13 evidence"));
+    let one_pr = factory.run(&["list", "--pr", "pr:bitbucket/workspace/repository/12"]);
+    assert_eq!(one_pr["items"].as_array().unwrap().len(), 1);
+    assert_eq!(one_pr["items"][0]["key"], merge);
     put(
         other_runtime,
         "canceled",
@@ -728,6 +732,60 @@ fn settling_merge_preserves_the_acceptance_handoff_across_retries() {
     ];
     assert_eq!(factory.run(&doc_proof)["state"], "verified");
     assert!(factory.run(&doc_proof)["acceptance"].is_null());
+
+    let queued_merge = "pr:bitbucket/workspace/repository/14:merge";
+    let rollout_check = "pr:bitbucket/workspace/repository/14:runtime";
+    put(
+        queued_merge,
+        "waiting",
+        "merge-bitbucket",
+        "Read merge",
+        "PR 14",
+    );
+    put(
+        rollout_check,
+        "waiting",
+        "rollout",
+        "Verify release",
+        "Await PR 14",
+    );
+    let future_due = i64::MAX;
+    factory
+        .db()
+        .execute(
+            "UPDATE work SET due=?2 WHERE key=?1",
+            rusqlite::params![rollout_check, future_due],
+        )
+        .unwrap();
+    let warm_handoff = [
+        "settle-merge",
+        queued_merge,
+        "--acceptance",
+        rollout_check,
+        "--source-sha",
+        source_sha,
+        "--merge-sha",
+        merge_sha,
+        "--evidence",
+        "Provider readback of PR 14",
+    ];
+    factory.run(&warm_handoff);
+    let due_checks = [
+        "list",
+        "--pr",
+        "pr:bitbucket/workspace/repository/14",
+        "--due",
+    ];
+    assert_eq!(factory.run(&due_checks)["items"][0]["key"], rollout_check);
+    factory
+        .db()
+        .execute(
+            "UPDATE work SET due=?2 WHERE key=?1",
+            rusqlite::params![rollout_check, future_due],
+        )
+        .unwrap();
+    factory.run(&warm_handoff);
+    assert_eq!(factory.run(&due_checks)["items"], serde_json::json!([]));
 }
 
 #[test]
