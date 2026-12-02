@@ -99,6 +99,55 @@ fn starting_a_merge_run_delivers_current_policy_to_its_worker() {
 }
 
 #[test]
+fn rejecting_invalid_task_keys_keeps_unreachable_work_out_of_the_queue() {
+    let factory = Factory::new();
+    let mut record = [
+        "put",
+        "pr:bitbucket/workspace/repository/12ask:34",
+        "--repo",
+        "workspace/repository",
+        "--source",
+        "explicit",
+        "--owner",
+        "merge-bitbucket",
+        "--capability",
+        "pr-task",
+        "--state",
+        "waiting",
+        "--due",
+        "1",
+        "--criterion",
+        "Predecessor is merged",
+        "--next-action",
+        "Read the predecessor state",
+        "--evidence",
+        "Provider task 34",
+    ];
+    factory.fail(&record, "PR_ID:task:TASK_ID");
+    record[1] = "pr:bitbucket/workspace/elsewhere/12:task:34";
+    factory.fail(&record, "matching repository");
+    record[1] = "pr:bitbucket/workspace/repository/12:task:0";
+    factory.fail(&record, "PR_ID:task:TASK_ID");
+    assert!(factory.run(&["list", "--capability", "pr-task"])["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    record[1] = "pr:bitbucket/workspace/repository/12:task:34:2026-12-02T00:00:00Z";
+    assert_eq!(factory.run(&record)["key"], record[1]);
+    let legacy = "pr:bitbucket/workspace/repository/12ask:34";
+    factory
+        .db()
+        .execute(
+            "UPDATE work SET key=?1 WHERE key=?2",
+            rusqlite::params![legacy, record[1]],
+        )
+        .unwrap();
+    record[1] = legacy;
+    record[11] = "canceled";
+    assert_eq!(factory.run(&record)["state"], "canceled");
+}
+
+#[test]
 fn a_completed_pr_task_stays_due_until_provider_readback() {
     let factory = Factory::new();
     let pr = "pr:bitbucket/workspace/repository/12";

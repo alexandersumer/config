@@ -757,6 +757,10 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
             },
         )
         .optional()?;
+    // A malformed legacy record can still be retired.
+    if work.capability == "pr-task" && (work.state != State::Canceled || existing.is_none()) {
+        validate_task_key(&work.key, &work.repo)?;
+    }
     if let Some((repo, original_source, original_state, _)) = &existing {
         if repo != &work.repo || original_source != &source {
             return Err("criterion key already belongs to another repository or source".into());
@@ -859,6 +863,23 @@ fn pr_resource(resource: &str) -> Result<(String, &'static str)> {
     }
     required(resource, 230)?;
     Ok((format!("{owner}/{repository}"), lane))
+}
+
+fn validate_task_key(key: &str, repository: &str) -> Result<()> {
+    const INVALID: &str =
+        "use pr:bitbucket/WORKSPACE/REPO/PR_ID:task:TASK_ID for the matching repository";
+    let (resource, task) = key.split_once(":task:").ok_or(INVALID)?;
+    let (repo, lane) = pr_resource(resource)?;
+    let task_id = task.split(':').next().unwrap_or_default();
+    if lane != "merge-bitbucket"
+        || repo != repository
+        || !task_id
+            .parse::<u64>()
+            .is_ok_and(|id| id > 0 && id.to_string() == task_id)
+    {
+        return Err(INVALID.into());
+    }
+    Ok(())
 }
 
 fn observe_conflict(
