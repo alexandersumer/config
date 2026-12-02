@@ -175,15 +175,42 @@ fn probe_repository(
             break;
         }
     }
+    let top_args = [
+        OsStr::new("rev-parse"),
+        OsStr::new("--path-format=absolute"),
+        OsStr::new("--show-toplevel"),
+    ];
     let (code, out, err) = git::capture(
         path,
         &[
-            OsStr::new("rev-parse"),
-            OsStr::new("--path-format=absolute"),
-            OsStr::new("--show-toplevel"),
+            top_args[0],
+            top_args[1],
+            top_args[2],
+            OsStr::new("--git-common-dir"),
+            OsStr::new("--absolute-git-dir"),
         ],
         true,
     )?;
+    if code == 0 {
+        let mut paths = out.splitn(4, |&byte| byte == b'\n');
+        if let (Some(top), Some(common), Some(own), Some(b"")) =
+            (paths.next(), paths.next(), paths.next(), paths.next())
+        {
+            return verified_repository(top, common, own).map(Some);
+        }
+    } else if !out.is_empty() {
+        return Err(format!(
+            "{}: {}",
+            display(path),
+            git::diagnostic(std::ffi::OsString::from_vec(err))
+        ));
+    }
+    // Git emits raw paths, so embedded newlines require individual probes.
+    let (code, out, err) = if code == 0 {
+        git::capture(path, &top_args, true)?
+    } else {
+        (code, out, err)
+    };
     if code != 0 {
         if let Some(marker) = marker {
             if let Some(target) = missing_gitdir(marker)? {
@@ -218,20 +245,25 @@ fn probe_repository(
         }
         return Ok(None);
     }
-    let top = git::path_output(&out)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
-    let common = git::path_output(&git::probe(
+    let common = git::probe(
         path,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?)
-    .canonicalize()
-    .map_err(|e| e.to_string())?;
-    let own = git::path_output(&git::probe(path, &["rev-parse", "--absolute-git-dir"])?)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    )?;
+    let own = git::probe(path, &["rev-parse", "--absolute-git-dir"])?;
+    verified_repository(&out, &common, &own).map(Some)
+}
+
+fn verified_repository(top: &[u8], common: &[u8], own: &[u8]) -> Result<(Repo, bool), String> {
+    let canonical = |path| {
+        git::path_output(path)
+            .canonicalize()
+            .map_err(|e| e.to_string())
+    };
+    let top = canonical(top)?;
+    let common = canonical(common)?;
+    let own = canonical(own)?;
     let linked = own != common;
-    Ok(Some((Repo { path: top, common }, linked)))
+    Ok((Repo { path: top, common }, linked))
 }
 
 pub(super) fn select(
