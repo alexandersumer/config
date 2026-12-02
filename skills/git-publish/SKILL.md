@@ -26,7 +26,7 @@ Non-default branches are normal publish sources. Never end with "PR not created"
 8. If HEAD is detached or on the destination/default branch, create a focused source branch at the current commit before committing, keeping existing commits and working-tree changes; pick an unused name without asking. Reuse a suitable existing branch or worktree when continuing its work. Never push directly to the destination branch.
 9. Stage intended working-tree changes, excluding unrelated files, and commit with the chosen subject. If there is nothing to commit but a branch diff exists, skip the commit.
 10. Push the source branch to `origin`, setting upstream if needed, then always create or report a ready-for-review PR to the resolved destination using the PR flow below.
-11. After the PR exists, run `clear-merge-blockers` on it. Its one loop fixes red CI and addresses unresolved review comments, including ones that arrive while CI runs, until CI is green on the latest SHA and nothing actionable remains, or an exact blocker remains. Do not rely on the host to watch CI or comments; it may not track the provider.
+11. After verifying the saved PR and reviewer routing, run the first provider blocker check. If the configured factory merge lane can take over, verify its coverage and exact next action using the shared factory guide. Report the current state and the handoff. Without a verified handoff, run `clear-merge-blockers` until current-head CI is green and actionable comments are clear, or an exact blocker remains.
 
 Run repository-required checks and any targeted checks needed to publish a coherent change. Reuse valid evidence.
 
@@ -75,7 +75,7 @@ bb pr create --workspace <workspace> --repository <repo> --head <source> --base 
 
 `bb` attaches default reviewers in noninteractive mode. Use `--add-default-reviewers` when passing explicitly requested `--reviewer` flags. If `bb` is unavailable, use another authenticated client that supports the applicable assignments or use the Chrome Work form.
 
-Verify the saved source and destination, ready state, title, description, and assigned reviewers with `bb pr view <id> --workspace <workspace> --repository <repo> --json` or the equivalent provider read. If reviewer assignments look incomplete, compare them with Bitbucket's effective default reviewers, excluding the author. Repair missing metadata on the existing PR while preserving its reviewer assignments. Report any expected assignment that remains missing or unverified. If creation returns an uncertain result, query the same branches again and retry once only after a successful lookup proves absence.
+Verify the saved source and destination, ready state, title, description, and assigned reviewers with `bb pr view <id> --workspace <workspace> --repository <repo> --json` or the equivalent provider read. An empty list or an ownership bot alone needs a routing check. Compare the assignments with Bitbucket's effective default reviewers, excluding the author, and verify any required review group. Repair missing metadata on the existing PR while preserving its reviewer assignments. Report any expected assignment that remains missing or unverified. If creation returns an uncertain result, query the same branches again and retry once only after a successful lookup proves absence.
 
 ### GitHub CLI fallback path
 
@@ -103,5 +103,5 @@ Report:
 - branch
 - push result
 - PR result
-- CI result: green, or the exact remaining blocker
+- CI result: green, the exact remaining blocker, or the verified handoff for a pending check
 - Comments: addressed, none actionable, or the exact remaining blocker

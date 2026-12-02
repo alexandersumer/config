@@ -57,7 +57,7 @@ and functions and refreshes command hashes when loaded.
 | `workctl auth preflight` | Verify credentials and renew those that need it |
 | `workctl auth inspect --profile code` | Resolve credential requirements without provider calls |
 | `workctl auth exec -- COMMAND` | Run preflight, then launch a command |
-| `workctl pull-request print-review-request [PULL_REQUEST ...]` | Print a review request for all your open Bitbucket Cloud pull requests or the PRs you supply |
+| `workctl pull-request print-review-request [PULL_REQUEST ...]` | Print open Bitbucket PRs or use `--ready` for a verified approval batch |
 | `workctl pull-request approve --author-team TEAM_ID WORKSPACE/REPOSITORY ...` | Approve open Bitbucket Cloud pull requests assigned to you in the specified repositories |
 | `workctl git reset [PATH ...]` | Reset primary checkouts to a verified remote branch |
 | `workctl git worktree clean [PATH ...]` | Preview linked-worktree removal; `--apply` removes eligible worktrees |
@@ -136,6 +136,29 @@ credential ownership, custom profiles, and failure handling.
 ## Pull requests
 
 ### Print a review request
+
+For a copyable approval batch on demand:
+
+```sh
+workctl pull-request print-review-request --ready
+workctl pull-request print-review-request --ready 'workspace/repo#123'
+```
+
+This mode uses the installed TWG CLI to read the same Bitbucket merge checks
+as the merge worker. It includes your current, open PRs with assigned review
+routing, a passing required build check, and standard approval as the only
+actionable gate. When Bitbucket requires a default reviewer, at least one
+effective default reviewer must be assigned. Drafts, queued PRs, explicit
+holds, blockers other than approval, and PRs whose approvals already qualify
+stay out of the batch. A check that only runs on merge can still be pending.
+
+A verified empty batch prints nothing. Incomplete reads or a changed PR go to
+stderr, or to `warnings` in JSON, with exit 1 and any verified message kept
+separate. With JSON an empty batch has a null `message`. Refresh before asking
+again and send the batch yourself or approve the exact message and destination
+for an agent send. Workctl never posts to Slack.
+
+For the open PR inventory:
 
 ```sh
 workctl pull-request print-review-request

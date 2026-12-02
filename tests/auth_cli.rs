@@ -2620,6 +2620,113 @@ fn print_review_request_e2e_prints_current_titles_in_input_order_without_writes(
 }
 
 #[test]
+fn ready_review_batch_continues_with_verified_candidates_and_reports_gaps() {
+    let api = PullRequestApi::new("ready_review_requests");
+    let fixture = Fixture::new(json!({"bb_valid":true}));
+    let twg = fixture.root.path().join("bin/twg");
+    fs::remove_file(&twg).unwrap();
+    fs::write(
+        &twg,
+        r#"#!/bin/sh
+[ "$1 $2 $3 $5 $6" = "bb prs mergeability --repo team/one" ] || exit 99
+case "$4" in
+  3|4|10|11|8) exit 99 ;;
+  7) echo "HTTP status: 429" >&2; exit 1 ;;
+esac
+case "$4" in
+  2) approval='{"type":"standard_merge_check","status":"PASSED","required":true,"blocking":false}' ;;
+  *) approval='{"type":"standard_merge_check","status":"FAILED","required":true,"blocking":true,"check":{"kind":"minimum_default_reviewer_approvals"}}' ;;
+esac
+case "$4" in
+  5) build='{"type":"standard_merge_check","status":"FAILED","required":true,"blocking":true,"check":{"kind":"failed_builds"}}' ;;
+  *) build='{"type":"standard_merge_check","status":"PASSED","required":true,"blocking":false,"check":{"kind":"minimum_successful_builds"},"observed":{"successful_build_count":2}}' ;;
+esac
+printf '[%s,%s,{"type":"git_mergeability_check","status":"PASSED","required":true,"blocking":false},{"type":"custom_on_merge_check","status":"PENDING","required":true,"blocking":false}]\n' "$approval" "$build"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&twg, fs::Permissions::from_mode(0o755)).unwrap();
+    let command = &["pull-request", "print-review-request", "--json"];
+    let empty = api
+        .invocation(
+            &fixture,
+            command,
+            &[
+                "--ready",
+                "team/one#2",
+                "team/one#3",
+                "team/one#4",
+                "team/one#5",
+                "team/one#10",
+            ],
+        )
+        .output()
+        .unwrap();
+    let empty = approval_result(empty, 0);
+    assert_eq!(empty["status"], "completed");
+    assert!(empty["message"].is_null());
+    assert_eq!(empty["warnings"], json!([]));
+
+    let discovered = api
+        .invocation(&fixture, command, &["--ready"])
+        .output()
+        .unwrap();
+    assert!(approval_result(discovered, 0)["message"]
+        .as_str()
+        .unwrap()
+        .ends_with("/pull-requests/1"));
+
+    let output = api
+        .invocation(
+            &fixture,
+            command,
+            &[
+                "--ready",
+                "team/one#1",
+                "team/one#1",
+                "team/one#6",
+                "team/one#11",
+                "team/one#12",
+                "team/one#7",
+                "team/one#8",
+            ],
+        )
+        .output()
+        .unwrap();
+    let output = approval_result(output, 1);
+    assert_eq!(output["status"], "partial");
+    assert_eq!(
+        output["message"],
+        concat!(
+            "Could an eligible reviewer please approve these? Required CI is green.\n",
+            "Review candidate 1 https://bitbucket.org/team/one/pull-requests/1",
+        )
+    );
+    assert_eq!(
+        output["warnings"],
+        json!([
+            "team/one#6: PR changed while checking readiness",
+            "team/one#11: no reviewer is assigned",
+            "team/one#12: no effective default reviewer is assigned",
+            "team/one#7: Bitbucket merge checks were rate limited",
+            "team/one#8: Bitbucket merge checks were rate limited",
+        ])
+    );
+    let requests = api.requests();
+    assert!(requests.iter().all(|(method, _)| method == "GET"));
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(_, path)| path.ends_with("/pullrequests/1"))
+            .count(),
+        4
+    );
+    assert!(!requests
+        .iter()
+        .any(|(_, path)| path.ends_with("/pullrequests/8")));
+}
+
+#[test]
 fn print_review_request_e2e_refuses_incomplete_messages_and_invalid_references() {
     let api = PullRequestApi::new("print_review_request");
     let fixture = Fixture::new(json!({"bb_valid":true}));

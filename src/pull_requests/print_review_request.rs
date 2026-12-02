@@ -1,3 +1,5 @@
+mod ready;
+
 use super::{check_curl, pull_request_url, repository, valid_slug, Client, User, API};
 use crate::{presentation, runtime};
 use serde::Deserialize;
@@ -13,6 +15,9 @@ pub(crate) struct Options {
     /// Bitbucket pull request URLs or WORKSPACE/REPOSITORY#ID references (default: all open PRs you authored, except drafts and queued merges)
     #[arg(value_name = "PULL_REQUEST", value_parser = pull_request)]
     pull_requests: Vec<Reference>,
+    /// Print only green PRs you authored whose remaining blocker is approval
+    #[arg(long)]
+    ready: bool,
     /// Allow silent OAuth refresh without browser login
     #[arg(long)]
     non_interactive: bool,
@@ -48,7 +53,7 @@ fn pull_request(value: &str) -> Result<Reference, String> {
     Ok(Reference { repository, id })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct Details {
     id: u64,
     state: String,
@@ -168,7 +173,7 @@ fn append_selected(
     Ok(())
 }
 
-fn append_authored(client: &Client, message: &mut String) -> Result<(), String> {
+fn authored(client: &Client) -> Result<Vec<(Reference, String)>, String> {
     let mut workspaces = BTreeSet::new();
     client
         .any_page(
@@ -204,7 +209,7 @@ fn append_authored(client: &Client, message: &mut String) -> Result<(), String> 
                         let Some(workspace) = workspaces.get(index) else {
                             break;
                         };
-                        let result = workspace_titles(client, workspace, author);
+                        let result = workspace_candidates(client, workspace, author);
                         if result.is_err() {
                             stop.store(true, Ordering::Relaxed);
                         }
@@ -232,18 +237,23 @@ fn append_authored(client: &Client, message: &mut String) -> Result<(), String> 
 
     let checked = results.len();
     results.sort_unstable_by_key(|(index, _)| *index);
+    let mut candidates = Vec::new();
     for (_, result) in results {
-        message.push_str(&result?);
+        candidates.extend(result?);
     }
     if checked != workspaces.len() {
         return Err("Bitbucket discovery stopped before checking all workspaces".into());
     }
-    Ok(())
+    Ok(candidates)
 }
 
-fn workspace_titles(client: &Client, workspace: &str, author: &str) -> Result<String, String> {
+fn workspace_candidates(
+    client: &Client,
+    workspace: &str,
+    author: &str,
+) -> Result<Vec<(Reference, String)>, String> {
     let uuid = author.trim_matches(['{', '}']);
-    let mut message = String::new();
+    let mut candidates = Vec::new();
     let mut seen = BTreeSet::new();
     client
         .any_page(
@@ -268,34 +278,48 @@ fn workspace_titles(client: &Client, workspace: &str, author: &str) -> Result<St
                     repository: repository(&full_name)?,
                     id: pr.details.id,
                 };
-                if !seen.contains(&reference) {
-                    append_pull_request(&mut message, &reference, &pr.details.title)?;
-                    seen.insert(reference);
+                if seen.insert(reference.clone()) {
+                    candidates.push((reference, pr.details.title));
                 }
                 Ok(false)
             },
         )
         .map_err(|error| format!("{workspace}: {error}"))?;
-    Ok(message)
+    Ok(candidates)
 }
 
-fn build_message(options: Options) -> Result<String, String> {
+fn build_message(options: Options) -> Result<Batch, String> {
     check_curl()?;
     let client = Client::connect(options.non_interactive, false)?;
+    if options.ready {
+        return ready::batch(&client, options.pull_requests);
+    }
     let mut message = String::new();
     if options.pull_requests.is_empty() {
-        append_authored(&client, &mut message)?;
+        for (reference, title) in authored(&client)? {
+            append_pull_request(&mut message, &reference, &title)?;
+        }
     } else {
         append_selected(&client, &options.pull_requests, &mut message)?;
     }
-    Ok(if message.is_empty() {
+    let message = if message.is_empty() {
         "No open pull requests available for review.".into()
     } else {
         format!("Could someone please review these?{message}")
+    };
+    Ok(Batch {
+        message: Some(message),
+        warnings: Vec::new(),
     })
 }
 
+struct Batch {
+    message: Option<String>,
+    warnings: Vec<String>,
+}
+
 pub(crate) fn run(options: Options, json_output: bool) -> u8 {
+    let ready = options.ready;
     let outcome = (|| {
         let _signals =
             runtime::Signals::install().map_err(|_| "Cannot install cancellation handlers")?;
@@ -306,40 +330,54 @@ pub(crate) fn run(options: Options, json_output: bool) -> u8 {
             outcome
         }
     })();
-    let (status, code) = if runtime::interrupted() {
-        ("interrupted", 130)
-    } else if outcome.is_err() {
-        ("failed", 1)
-    } else {
-        ("completed", 0)
+    let (status, code) = match &outcome {
+        _ if runtime::interrupted() => ("interrupted", 130),
+        Err(_) => ("failed", 1),
+        Ok(batch) if !batch.warnings.is_empty() => ("partial", 1),
+        Ok(_) => ("completed", 0),
     };
-    let output = if json_output {
-        let (message, error) = match outcome {
-            Ok(message) => (Some(message), None),
-            Err(error) => (None, Some(error)),
+    if json_output {
+        let (batch, error) = match outcome {
+            Ok(batch) => (batch, None),
+            Err(error) => (
+                Batch {
+                    message: None,
+                    warnings: Vec::new(),
+                },
+                Some(error),
+            ),
         };
-        presentation::json(&json!({
+        let mut payload = json!({
             "schema_version": 1,
             "operation": "pr.print-review-request",
             "status": status,
-            "message": message,
+            "message": batch.message,
             "error": error,
-        }))
-    } else {
-        match outcome {
-            Ok(message) => {
-                let mut stdout = io::stdout().lock();
-                u8::from(
+        });
+        if ready {
+            payload["warnings"] = json!(batch.warnings);
+        }
+        return code.max(presentation::json(&payload));
+    }
+
+    match outcome {
+        Ok(batch) => {
+            let mut stderr = std::io::stderr().lock();
+            for warning in batch.warnings {
+                let _ = writeln!(stderr, "{}", presentation::safe_text(&warning));
+            }
+            if let Some(message) = batch.message {
+                return code.max(u8::from({
+                    let mut stdout = io::stdout().lock();
                     writeln!(stdout, "{message}")
                         .and_then(|_| stdout.flush())
-                        .is_err(),
-                )
-            }
-            Err(error) => {
-                let _ = writeln!(io::stderr().lock(), "{}", presentation::safe_text(&error));
-                1
+                        .is_err()
+                }));
             }
         }
-    };
-    code.max(output)
+        Err(error) => {
+            let _ = writeln!(io::stderr().lock(), "{}", presentation::safe_text(&error));
+        }
+    }
+    code
 }
