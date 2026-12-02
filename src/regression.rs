@@ -275,12 +275,13 @@ fn test_delivery_skills_keep_working_until_done() -> Result<()> {
         (
             "drive-to-completion",
             &[
-                "End the turn only when every acceptance criterion is verified or its next action belongs to someone else",
+                "after you have exhausted the authorized paths you can advance",
                 "One status poll is not a wait",
                 "Never end the turn on \"CI is running\"",
-                "with no request made is still your action",
+                "Make the concrete owner request when authorized",
+                "A message delivery or a date in a note alone does not establish a continuation",
                 "Persistence never licenses a shortcut",
-                "return to the loop",
+                "If any remaining action is yours, take it now",
             ],
         ),
         (
