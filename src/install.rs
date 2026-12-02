@@ -238,7 +238,7 @@ pub(crate) fn check_install_command(args: &[String]) -> Result<()> {
         output.push_str(&error);
     }
     output.push_str(
-        "\nRun `cargo run -- install` from the config checkout to converge managed config links.",
+        "\nRun `cargo run -- install` from the workstation checkout to converge managed config links.",
     );
     Err(output)
 }
@@ -267,7 +267,7 @@ pub(crate) fn check_codex_skills_command(args: &[String]) -> Result<()> {
         output.push_str(&error);
     }
     output.push_str(
-        "\nRun `cargo run -- install` from the config checkout to converge ~/.agents/skills.",
+        "\nRun `cargo run -- install` from the workstation checkout to converge ~/.agents/skills.",
     );
     Err(output)
 }
@@ -289,7 +289,7 @@ pub(crate) fn check_claude_skills_command(args: &[String]) -> Result<()> {
         output.push_str(&error);
     }
     output.push_str(
-        "\nRun `cargo run -- install` from the config checkout to converge ~/.claude/skills.",
+        "\nRun `cargo run -- install` from the workstation checkout to converge ~/.claude/skills.",
     );
     Err(output)
 }
@@ -316,7 +316,7 @@ fn codex_skill_installation_check(
         let custom_skill_names = codex_skill_plan.implicitly_invocable_skill_names()?;
         errors.extend(codex_prompt_input_errors(
             config_root,
-            "config checkout",
+            "workstation checkout",
             &custom_skill_names,
         )?);
         if !same_existing_path(config_root, home_dir) {

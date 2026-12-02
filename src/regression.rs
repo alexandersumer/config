@@ -1258,7 +1258,7 @@ fn test_git_fetch_ref_cleanup() -> Result<()> {
         .map_err(|err| format!("cannot determine config root for git cleanup test: {err}"))?;
     if !config_root.join("zsh/git-functions.zsh").is_file() {
         return Err(format!(
-            "{}: git cleanup test must run from config repo root",
+            "{}: git cleanup test must run from workstation repo root",
             config_root.display()
         ));
     }
@@ -1321,7 +1321,7 @@ fn test_get_default_branch_refreshes_stale_remote_head() -> Result<()> {
         .map_err(|err| format!("cannot determine config root for default branch test: {err}"))?;
     if !config_root.join("zsh/git-functions.zsh").is_file() {
         return Err(format!(
-            "{}: default branch test must run from config repo root",
+            "{}: default branch test must run from workstation repo root",
             config_root.display()
         ));
     }

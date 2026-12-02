@@ -6,7 +6,7 @@ Enable the tracked Git hooks once per checkout. Repository checks use an isolate
 
 ## Git hooks
 
-This config checkout uses Git's native tracked-hooks convention: the hooks in `.githooks` are tracked, and the local checkout is configured with:
+This workstation checkout uses Git's native tracked-hooks convention: the hooks in `.githooks` are tracked, and the local checkout is configured with:
 
 ```bash
 git config core.hooksPath .githooks

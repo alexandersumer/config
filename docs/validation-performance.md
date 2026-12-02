@@ -109,11 +109,11 @@ would require a new design with separately verified invalidation and isolation.
 
 | Pair | Control wait | Candidate wait | Outcome |
 | --- | ---: | ---: | --- |
-| 1 | [176s](https://github.com/alexandersumer/config/actions/runs/40855880432) | [104s](https://github.com/alexandersumer/config/actions/runs/40855888588) | success / success |
-| 2 | [116s](https://github.com/alexandersumer/config/actions/runs/40856307513) | [110s](https://github.com/alexandersumer/config/actions/runs/40856311593) | success / success |
-| 3 | [246s](https://github.com/alexandersumer/config/actions/runs/40856634329) | [76s](https://github.com/alexandersumer/config/actions/runs/40856641246) | success / success |
-| 4 | [227s](https://github.com/alexandersumer/config/actions/runs/40857313200) | [116s](https://github.com/alexandersumer/config/actions/runs/40857317641) | success / success |
-| 5 | [135s](https://github.com/alexandersumer/config/actions/runs/40857872718) | [101s](https://github.com/alexandersumer/config/actions/runs/40857876908) | failure / success |
+| 1 | [176s](https://github.com/alexandersumer/workstation/actions/runs/40855880432) | [104s](https://github.com/alexandersumer/workstation/actions/runs/40855888588) | success / success |
+| 2 | [116s](https://github.com/alexandersumer/workstation/actions/runs/40856307513) | [110s](https://github.com/alexandersumer/workstation/actions/runs/40856311593) | success / success |
+| 3 | [246s](https://github.com/alexandersumer/workstation/actions/runs/40856634329) | [76s](https://github.com/alexandersumer/workstation/actions/runs/40856641246) | success / success |
+| 4 | [227s](https://github.com/alexandersumer/workstation/actions/runs/40857313200) | [116s](https://github.com/alexandersumer/workstation/actions/runs/40857317641) | success / success |
+| 5 | [135s](https://github.com/alexandersumer/workstation/actions/runs/40857872718) | [101s](https://github.com/alexandersumer/workstation/actions/runs/40857876908) | failure / success |
 
 All five candidate workflows passed all six Linux/macOS jobs. Four controls
 passed. Control pair five failed the unchanged

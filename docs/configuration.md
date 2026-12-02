@@ -127,9 +127,9 @@ rm -rf "$tmp_home"
 Expected symlink behavior:
 
 - `~/.agents` is a real directory; `~/.agents/skills` links to this checkout's `skills` directory.
-- `~/.zsh` links to this config checkout's `zsh` directory.
-- `~/.zshrc` links to this config checkout's `zsh/zshrc` file.
-- `~/.config/ghostty/config` links to this config checkout's `ghostty/config` file.
+- `~/.zsh` links to this workstation checkout's `zsh` directory.
+- `~/.zshrc` links to this workstation checkout's `zsh/zshrc` file.
+- `~/.config/ghostty/config` links to this workstation checkout's `ghostty/config` file.
 - `~/Library/Application Support/com.mitchellh.ghostty/config` is absent so Ghostty loads the managed config only once.
 - `~/.local/bin/config-tools` and `~/.local/bin/workctl` are runnable copies of the Rust multicall executable.
 - On macOS, `~/Library/LaunchAgents/io.github.alexandersumer.workctl.docker-image-clean.plist` is a generated regular file that runs the installed `workctl` hourly. It is loaded only when installing into the current account's own home.
@@ -138,5 +138,5 @@ Expected symlink behavior:
 - Each custom skill is discovered through `~/.agents/skills` and linked individually into `~/.claude/skills`. Old managed `~/.codex/skills/<name>` links are removed.
 - `~/.claude/skills` is created if missing; the directory itself is not symlinked, only the per-skill entries inside it.
 - Hidden skill directories and directories without `SKILL.md` are not linked into Codex or Claude Code.
-- `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` link to this config checkout's `instructions/global.md` file.
+- `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` link to this workstation checkout's `instructions/global.md` file.
 - Existing non-empty files/directories or unrelated symlinks are not replaced automatically.

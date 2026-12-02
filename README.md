@@ -1,4 +1,4 @@
-# config
+# workstation
 
 Personal workstation configuration, shared agent skills, and the `workctl` CLI.
 
