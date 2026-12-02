@@ -3,12 +3,12 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn run(command: &str, root: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_config-tools"))
+    Command::new(env!("CARGO_BIN_EXE_workstation-tools"))
         .args([command, "--config-root"])
         .arg(root)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
-        .expect("run config-tools")
+        .expect("run workstation-tools")
 }
 
 #[test]

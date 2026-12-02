@@ -481,14 +481,14 @@ fn duplicate_ghostty_app_config_errors(home_dir: &Path) -> Result<Vec<String>> {
 
 fn managed_binary_errors(home_dir: &Path) -> Result<Vec<String>> {
     let mut errors = Vec::new();
-    errors.extend(config_tools_binary_errors(home_dir)?);
+    errors.extend(workstation_tools_binary_errors(home_dir)?);
     errors.extend(workctl_binary_errors(home_dir)?);
     errors.sort();
     Ok(errors)
 }
 
-fn config_tools_binary_errors(home_dir: &Path) -> Result<Vec<String>> {
-    let target = home_dir.join(".local/bin/config-tools");
+fn workstation_tools_binary_errors(home_dir: &Path) -> Result<Vec<String>> {
+    let target = home_dir.join(".local/bin/workstation-tools");
     match fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.is_file() => {
             if !is_executable_file(&metadata) {
@@ -496,33 +496,33 @@ fn config_tools_binary_errors(home_dir: &Path) -> Result<Vec<String>> {
             }
             let bytes = fs::read(&target).map_err(|err| {
                 format!(
-                    "{}: cannot read config-tools binary: {err}",
+                    "{}: cannot read workstation-tools binary: {err}",
                     target.display()
                 )
             })?;
-            if is_probably_config_tools_binary(&bytes) {
+            if is_probably_workstation_tools_binary(&bytes) {
                 Ok(Vec::new())
             } else {
                 Ok(vec![format!(
-                    "{} does not look like the managed config-tools binary",
+                    "{} does not look like the managed workstation-tools binary",
                     target.display()
                 )])
             }
         }
         Ok(metadata) if metadata.file_type().is_symlink() => Ok(vec![format!(
-            "{} is a symlink; expected managed config-tools executable file",
+            "{} is a symlink; expected managed workstation-tools executable file",
             target.display()
         )]),
         Ok(_) => Ok(vec![format!(
-            "{} exists but is not the managed config-tools executable file",
+            "{} exists but is not the managed workstation-tools executable file",
             target.display()
         )]),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(vec![format!(
-            "{} is missing; expected managed config-tools executable file",
+            "{} is missing; expected managed workstation-tools executable file",
             target.display()
         )]),
         Err(err) => Err(format!(
-            "{}: cannot inspect config-tools binary: {err}",
+            "{}: cannot inspect workstation-tools binary: {err}",
             target.display()
         )),
     }
@@ -559,32 +559,47 @@ pub(crate) fn install_workctl_command(args: &[String]) -> Result<()> {
     let home = parse_home_arg(args)?;
     install_workctl(&home)
 }
-fn owned_legacy(home: &Path, source: &Path) -> Result<Option<(PathBuf, Vec<u8>)>> {
-    let target = home.join(".local/bin/reset_to_origin");
-    let metadata = match fs::symlink_metadata(&target) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
-    };
-    if !metadata.is_file() || !is_executable_file(&metadata) {
-        return Err(format!(
+const LEGACY_INSTALLER: &str = "config-tools";
+const LEGACY_INSTALLER_MARKER: &[u8] = b"Usage: config-tools";
+
+fn legacy_binary(home: &Path, name: &str) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    let target = home.join(".local/bin").join(name);
+    match fs::symlink_metadata(&target) {
+        Ok(metadata) if metadata.is_file() && is_executable_file(&metadata) => {
+            let bytes = fs::read(&target)
+                .map_err(|err| format!("{}: cannot read legacy binary: {err}", target.display()))?;
+            Ok(Some((target, bytes)))
+        }
+        Ok(_) => Err(format!(
             "{}: legacy entry is not an owned executable; preserve it and resolve manually",
             target.display()
-        ));
+        )),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("{}: {err}", target.display())),
     }
-    let bytes = fs::read(&target).map_err(|e| e.to_string())?;
-    let source_bytes = fs::read(source).map_err(|e| e.to_string())?;
-    let old = home.join(".local/bin/config-tools");
-    let matches_old = fs::symlink_metadata(&old)
-        .is_ok_and(|m| m.is_file() && is_executable_file(&m))
-        && fs::read(&old).is_ok_and(|b| b == bytes && is_probably_config_tools_binary(&b));
-    if bytes != source_bytes && !matches_old {
-        return Err(format!(
-            "{}: cannot prove legacy ownership; preserve it and resolve manually",
-            target.display()
-        ));
+}
+
+fn owned_legacy_binaries(home: &Path, source: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let installer = legacy_binary(home, LEGACY_INSTALLER)?;
+    let reset = legacy_binary(home, "reset_to_origin")?;
+    if installer.is_none() && reset.is_none() {
+        return Ok(Vec::new());
     }
-    Ok(Some((target, bytes)))
+    let source_bytes = fs::read(source).map_err(|err| format!("{}: {err}", source.display()))?;
+    for (path, bytes) in installer.iter().chain(&reset) {
+        let owned = *bytes == source_bytes
+            || installer.as_ref().is_some_and(|(_, previous)| {
+                bytes == previous && has_binary_marker(previous, LEGACY_INSTALLER_MARKER)
+            });
+        if !owned {
+            return Err(format!(
+                "{}: cannot prove legacy ownership; preserve it and resolve manually",
+                path.display()
+            ));
+        }
+    }
+    // Remove reset first so an interrupted migration can still verify its predecessor.
+    Ok(reset.into_iter().chain(installer).collect())
 }
 fn atomic_copy(source: &Path, target: &Path) -> Result<()> {
     use std::io::Write;
@@ -620,10 +635,10 @@ fn install_workctl(home: &Path) -> Result<()> {
     let source = env::current_exe().map_err(|e| e.to_string())?;
     let target = home.join(".local/bin/workctl");
     // Do every ownership check before installing or deleting any entry point.
-    verify_config_tools_binary_target(&source, &target)?;
-    let internal = home.join(".local/bin/config-tools");
-    verify_config_tools_binary_target(&source, &internal)?;
-    let legacy = owned_legacy(home, &source)?;
+    verify_workstation_tools_binary_target(&source, &target)?;
+    let internal = home.join(".local/bin/workstation-tools");
+    verify_workstation_tools_binary_target(&source, &internal)?;
+    let legacy = owned_legacy_binaries(home, &source)?;
     crate::launchd::pending(home)?;
     let watchdog =
         crate::factory::watchdog::installed_agent(home).map_err(|error| error.to_string())?;
@@ -662,9 +677,9 @@ fn install_workctl(home: &Path) -> Result<()> {
     atomic_copy(&source, &target)?;
     staged.persist(&completion).map_err(|e| e.to_string())?;
     // Update the managed installer too, so its old reset dispatch cannot survive cutover.
-    install_config_tools_binary(home)?;
+    install_workstation_tools_binary(home)?;
     // Only remove a byte-verified predecessor after the new binary is installed.
-    if let Some((legacy, expected)) = legacy {
+    for (legacy, expected) in legacy {
         let metadata = fs::symlink_metadata(&legacy).map_err(|e| e.to_string())?;
         if !metadata.is_file() || fs::read(&legacy).map_err(|e| e.to_string())? != expected {
             return Err(format!(
@@ -696,12 +711,12 @@ fn validate_config_skills(config_root: &Path) -> Result<()> {
     }
 }
 
-fn install_config_tools_binary(home_dir: &Path) -> Result<()> {
+fn install_workstation_tools_binary(home_dir: &Path) -> Result<()> {
     let source = env::current_exe()
-        .map_err(|err| format!("cannot determine config-tools executable: {err}"))?;
+        .map_err(|err| format!("cannot determine workstation-tools executable: {err}"))?;
     if !source.is_file() {
         return Err(format!(
-            "{}: config-tools executable is not a file",
+            "{}: workstation-tools executable is not a file",
             source.display()
         ));
     }
@@ -713,7 +728,7 @@ fn install_config_tools_binary(home_dir: &Path) -> Result<()> {
             bin_dir.display()
         )
     })?;
-    let target = bin_dir.join("config-tools");
+    let target = bin_dir.join("workstation-tools");
     if target
         .canonicalize()
         .ok()
@@ -721,39 +736,41 @@ fn install_config_tools_binary(home_dir: &Path) -> Result<()> {
         .is_some_and(|(target, source)| target == source)
     {
         println!(
-            "config-tools binary already installed at {}",
+            "workstation-tools binary already installed at {}",
             target.display()
         );
         return Ok(());
     }
 
-    verify_config_tools_binary_target(&source, &target)?;
+    verify_workstation_tools_binary_target(&source, &target)?;
     atomic_copy(&source, &target).map_err(|err| {
         format!(
-            "cannot install config-tools binary from {} to {}: {err}",
+            "cannot install workstation-tools binary from {} to {}: {err}",
             source.display(),
             target.display()
         )
     })?;
-    println!("Installed config-tools binary -> {}", target.display());
+    println!("Installed workstation-tools binary -> {}", target.display());
     Ok(())
 }
 
-fn verify_config_tools_binary_target(source: &Path, target: &Path) -> Result<()> {
+fn verify_workstation_tools_binary_target(source: &Path, target: &Path) -> Result<()> {
     match fs::symlink_metadata(target) {
         Ok(metadata) if metadata.is_file() => {
             let source_bytes = fs::read(source)
                 .map_err(|err| format!("{}: cannot read current binary: {err}", source.display()))?;
             let target_bytes = fs::read(target).map_err(|err| {
-                format!("{}: cannot read existing config-tools binary: {err}", target.display())
+                format!("{}: cannot read existing workstation-tools binary: {err}", target.display())
             })?;
             if target_bytes == source_bytes
-                || (is_executable_file(&metadata) && is_probably_config_tools_binary(&target_bytes))
+                || (is_executable_file(&metadata)
+                    && (is_probably_workstation_tools_binary(&target_bytes)
+                        || has_binary_marker(&target_bytes, LEGACY_INSTALLER_MARKER)))
             {
                 Ok(())
             } else {
                 Err(format!(
-                    "Error: {} already exists and does not look like a managed config-tools binary.\nBack it up and remove it first, then re-run this command.",
+                    "Error: {} already exists and does not look like a managed workstation-tools binary.\nBack it up and remove it first, then re-run this command.",
                     target.display()
                 ))
             }
@@ -777,12 +794,12 @@ fn verify_config_tools_binary_target(source: &Path, target: &Path) -> Result<()>
             }
         }
         Ok(_) => Err(format!(
-            "Error: {} already exists and is not a config-tools binary.\nBack it up and remove it first, then re-run this command.",
+            "Error: {} already exists and is not a workstation-tools binary.\nBack it up and remove it first, then re-run this command.",
             target.display()
         )),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(format!(
-            "{}: cannot inspect config-tools binary target: {err}",
+            "{}: cannot inspect workstation-tools binary target: {err}",
             target.display()
         )),
     }
@@ -799,7 +816,11 @@ fn is_executable_file(_metadata: &fs::Metadata) -> bool {
     true
 }
 
-fn is_probably_config_tools_binary(bytes: &[u8]) -> bool {
+fn is_probably_workstation_tools_binary(bytes: &[u8]) -> bool {
+    has_binary_marker(bytes, b"workstation-tools")
+}
+
+fn has_binary_marker(bytes: &[u8], marker: &[u8]) -> bool {
     let native = bytes.starts_with(b"\x7fELF")
         || [
             b"\xcf\xfa\xed\xfe".as_slice(),
@@ -808,10 +829,7 @@ fn is_probably_config_tools_binary(bytes: &[u8]) -> bool {
         ]
         .iter()
         .any(|magic| bytes.starts_with(magic));
-    native
-        && bytes
-            .windows(b"config-tools".len())
-            .any(|w| w == b"config-tools")
+    native && bytes.windows(marker.len()).any(|window| window == marker)
 }
 
 struct SkillLinkPlan {
@@ -1518,9 +1536,13 @@ pub(crate) fn workctl_diagnostics(home: &Path) -> Result<Vec<String>> {
         Ok(_) => errors.push("managed workctl completion is not a regular file".into()),
         Err(e) => errors.push(format!("managed workctl completion unavailable: {e}")),
     }
-    match owned_legacy(home, &env::current_exe().map_err(|e| e.to_string())?) {
-        Ok(Some(_)) => errors.push("retired managed reset_to_origin entry remains".into()),
-        Ok(None) => {}
+    match owned_legacy_binaries(home, &env::current_exe().map_err(|e| e.to_string())?) {
+        Ok(entries) => errors.extend(entries.into_iter().map(|(path, _)| {
+            format!(
+                "{}: retired managed binary remains; reinstall",
+                path.display()
+            )
+        })),
         Err(e) => errors.push(e),
     }
     errors.extend(crate::launchd::diagnostics(home)?);

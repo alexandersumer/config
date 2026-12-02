@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const BIN: &str = env!("CARGO_BIN_EXE_config-tools");
+const BIN: &str = env!("CARGO_BIN_EXE_workstation-tools");
 const ABSENT: &str = "0000000000000000000000000000000000000000";
 
 fn env(command: &mut Command) -> &mut Command {
@@ -15,7 +15,7 @@ fn env(command: &mut Command) -> &mut Command {
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")
         .env("GIT_COMMITTER_EMAIL", "test@example.com")
-        .env_remove("CONFIG_TOOLS_PUBLISH");
+        .env_remove("WORKSTATION_TOOLS_PUBLISH");
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -297,7 +297,7 @@ fn pre_push(dir: &Path, remote: &str, url: &str, updates: &str, marked: bool) ->
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if marked {
-        command.env("CONFIG_TOOLS_PUBLISH", "1");
+        command.env("WORKSTATION_TOOLS_PUBLISH", "1");
     }
     let mut child = command.spawn().unwrap();
     child

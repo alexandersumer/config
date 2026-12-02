@@ -825,7 +825,7 @@ fn generated_help_completions_and_doctor_share_the_public_contract() {
     assert!(out.status.success(), "{}", text(&out));
     let r: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(r["schema_version"], 1);
-    let out = Command::new(env!("CARGO_BIN_EXE_config-tools"))
+    let out = Command::new(env!("CARGO_BIN_EXE_workstation-tools"))
         .args(["reset-to-origin", "--help"])
         .output()
         .unwrap();
@@ -837,11 +837,11 @@ fn atomic_install_migrates_owned_files_preserves_foreign_files_and_works_in_fres
     let bin = home.path().join(".local/bin");
     fs::create_dir_all(&bin).unwrap();
     for n in ["config-tools", "reset_to_origin"] {
-        fs::copy(env!("CARGO_BIN_EXE_config-tools"), bin.join(n)).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_workstation-tools"), bin.join(n)).unwrap();
     }
     let install = || {
         use std::os::unix::process::CommandExt;
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_config-tools"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_workstation-tools"));
         cmd.args(["install-workctl", "--home"]).arg(home.path());
         unsafe {
             cmd.pre_exec(|| {
@@ -853,11 +853,12 @@ fn atomic_install_migrates_owned_files_preserves_foreign_files_and_works_in_fres
     };
     let out = install();
     assert!(out.status.success(), "{}", text(&out));
-    let expected = fs::read(env!("CARGO_BIN_EXE_config-tools")).unwrap();
-    for name in ["workctl", "config-tools"] {
+    let expected = fs::read(env!("CARGO_BIN_EXE_workstation-tools")).unwrap();
+    for name in ["workctl", "workstation-tools"] {
         assert_eq!(fs::read(bin.join(name)).unwrap(), expected);
     }
     assert!(!bin.join("reset_to_origin").exists());
+    assert!(!bin.join("config-tools").exists());
     let completion = home.path().join(".local/share/zsh/site-functions/_workctl");
     let generated = Command::new(BIN)
         .args(["completions", "zsh"])
@@ -933,19 +934,17 @@ fn atomic_install_migrates_owned_files_preserves_foreign_files_and_works_in_fres
     assert!(out.status.success(), "{}", text(&out));
     let out = install();
     assert!(out.status.success(), "{}", text(&out));
-    fs::write(bin.join("reset_to_origin"), "#!/bin/sh\necho foreign\n").unwrap();
-    fs::set_permissions(
-        bin.join("reset_to_origin"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
-    let out = install();
-    assert!(!out.status.success());
-    assert!(text(&out).contains("cannot prove legacy ownership"));
-    assert!(fs::read_to_string(bin.join("reset_to_origin"))
-        .unwrap()
-        .contains("foreign"));
-    fs::remove_file(bin.join("reset_to_origin")).unwrap();
+    for name in ["config-tools", "reset_to_origin"] {
+        let path = bin.join(name);
+        let foreign = "#!/bin/sh\necho foreign\n";
+        fs::write(&path, foreign).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let out = install();
+        assert!(!out.status.success());
+        assert!(text(&out).contains("cannot prove legacy ownership"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), foreign);
+        fs::remove_file(path).unwrap();
+    }
     fs::remove_file(bin.join("workctl")).unwrap();
     symlink("foreign", bin.join("workctl")).unwrap();
     assert!(!install().status.success());
@@ -1037,7 +1036,7 @@ fn interactive_shells_warn_only_when_the_scheduled_docker_cleanup_is_overdue() {
 fn install_manages_the_docker_cleanup_launch_agent_and_never_loads_an_isolated_home() {
     let home = tempfile::tempdir().unwrap();
     let install = || {
-        Command::new(env!("CARGO_BIN_EXE_config-tools"))
+        Command::new(env!("CARGO_BIN_EXE_workstation-tools"))
             .args(["install-workctl", "--home"])
             .arg(home.path())
             .output()
@@ -5030,7 +5029,7 @@ fn doctor_managed_and_profile_checks_are_diagnostic_only() {
         fs::read_to_string(home.join(".local/bin/workctl")).unwrap(),
         "foreign"
     );
-    assert!(!home.join(".local/bin/config-tools").exists());
+    assert!(!home.join(".local/bin/workstation-tools").exists());
 }
 
 #[test]

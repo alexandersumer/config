@@ -1,8 +1,8 @@
 [package]
-name = "config-tools"
+name = "workstation-tools"
 version = "0.1.0"
 edition = "2021"
-default-run = "config-tools"
+default-run = "workstation-tools"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -26,5 +26,5 @@ name = "workctl"
 path = "src/bin/workctl.rs"
 
 [[bin]]
-name = "config-tools"
+name = "workstation-tools"
 path = "src/main.rs"

@@ -77,10 +77,10 @@ mod tests {
         fs::create_dir_all(root.join("skills")).expect("agents skills");
         fs::write(
             root.join("Cargo.toml"),
-            "[package]\nname = \"config-tools\"\n",
+            "[package]\nname = \"workstation-tools\"\n",
         )
         .expect("cargo");
-        let nested = root.join("src/bin/config-tools");
+        let nested = root.join("src/bin/workstation-tools");
         fs::create_dir_all(nested.parent().expect("nested parent")).expect("nested dir");
         fs::write(&nested, "binary").expect("nested file");
 
@@ -99,7 +99,7 @@ mod tests {
         fs::create_dir_all(home.join(".agents")).expect("home");
         fs::write(
             root.join("Cargo.toml"),
-            "[package]\nname = \"config-tools\"\n",
+            "[package]\nname = \"workstation-tools\"\n",
         )
         .expect("cargo");
         unix_fs::symlink(root.join("skills"), home.join(".agents/skills")).expect("agents link");

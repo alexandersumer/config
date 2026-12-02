@@ -14,7 +14,7 @@ const REMOTE: &str = "origin";
 const REMOTE_REF: &str = "refs/heads/main";
 const TRACKING_REF: &str = "refs/remotes/origin/main";
 /// Set by `publish` on its own push so the hook can tell it from a bare `git push`.
-const PUBLISH_MARKER: &str = "CONFIG_TOOLS_PUBLISH";
+const PUBLISH_MARKER: &str = "WORKSTATION_TOOLS_PUBLISH";
 /// The push landed, but the canonical checkout could not follow it.
 const UNSYNCHRONIZED: u8 = 3;
 const IN_PROGRESS: &[(&str, &str)] = &[
@@ -73,7 +73,7 @@ fn tracked_changes(dir: &Path) -> Result<bool> {
 pub(crate) fn publish_command(args: &[String]) -> Result<ExitCode> {
     if let Some(unknown) = args.first() {
         return Err(format!(
-            "unknown option: {unknown}\n\nUsage: config-tools publish\n\nPushes HEAD to {REMOTE}/main as a fast-forward, verifies the remote tip, and fast-forwards the canonical checkout."
+            "unknown option: {unknown}\n\nUsage: workstation-tools publish\n\nPushes HEAD to {REMOTE}/main as a fast-forward, verifies the remote tip, and fast-forwards the canonical checkout."
         ));
     }
     let worktree = current_worktree()?;
@@ -215,7 +215,7 @@ fn synchronize_canonical(worktree: &Path, tip: &str) -> Result<String> {
 /// `<local ref> <local sha> <remote ref> <remote sha>` line per pushed ref.
 pub(crate) fn pre_push_command(args: &[String]) -> Result<()> {
     let [name, url] = args else {
-        return Err("usage: config-tools pre-push REMOTE_NAME REMOTE_URL".into());
+        return Err("usage: workstation-tools pre-push REMOTE_NAME REMOTE_URL".into());
     };
     let cwd =
         std::env::current_dir().map_err(|err| format!("cannot read current directory: {err}"))?;

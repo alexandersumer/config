@@ -24,7 +24,7 @@ Docker image cleanup uses the installed `docker` CLI.
 `workctl doctor` checks runtime prerequisites without repairs. Use `--profile code` to inspect required client executables without provider calls,
 and `--managed` (or `--home PATH`) to compare managed binaries and completions
 with the running executable. Service credentials still require `auth preflight --check`;
-`config-tools check-install` checks the broader configuration installation.
+`workstation-tools check-install` checks the broader configuration installation.
 
 <details>
 <summary>Managed files and installation behavior</summary>
@@ -34,7 +34,7 @@ The installer updates these managed files:
 | File | Purpose |
 | --- | --- |
 | `~/.local/bin/workctl` | Public CLI |
-| `~/.local/bin/config-tools` | Configuration installer and repository checks |
+| `~/.local/bin/workstation-tools` | Configuration installer and repository checks |
 | `~/.local/share/zsh/site-functions/_workctl` | Generated zsh completions |
 | `~/Library/LaunchAgents/io.github.alexandersumer.workctl.docker-image-clean.plist` | Hourly [Docker image cleanup](#scheduled-cleanup) on macOS |
 
@@ -42,9 +42,9 @@ Binary replacement is atomic. The installer checks managed-file ownership before
 replacing files and creates completion directories with permissions accepted by
 zsh. Use `--home PATH` to install into an isolated home.
 
-The retired `~/.local/bin/reset_to_origin` is removed only when its bytes match
-the current installer or the previous managed `config-tools` binary. Unknown files
-and symlinks block migration and remain untouched. The installer does not rewrite
+The installer removes retired entry points after it verifies their ownership
+and installs the current binaries. Unknown files and symlinks block migration
+and remain untouched. The installer does not rewrite
 shell startup files. The repository's zsh configuration removes retired aliases
 and functions and refreshes command hashes when loaded.
 

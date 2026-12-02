@@ -2,7 +2,7 @@ use std::fs;
 use std::process::Command;
 
 fn run(root: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_config-tools"))
+    Command::new(env!("CARGO_BIN_EXE_workstation-tools"))
         .arg("test-parallel")
         .args(args)
         .current_dir(root)
@@ -336,7 +336,7 @@ fn incomplete_cargo_inventory_cannot_run_a_partial_successful_check() {
     let valid = serde_json::json!({"reason":"compiler-artifact","profile":{"test":true},
         "target":{"name":"fixture","kind":["test"]},"executable":executable});
     let invoke_with_budget = |inventory: String, budget: Option<usize>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_config-tools"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_workstation-tools"));
         command.args(["test-parallel", "--lib"]);
         if let Some(budget) = budget {
             command.args(["--worker-budget", &budget.to_string()]);
@@ -413,7 +413,7 @@ fn incomplete_cargo_inventory_cannot_run_a_partial_successful_check() {
 
     for value in ["0", "invalid"] {
         fs::remove_file(&marker).unwrap_or(());
-        let result = Command::new(env!("CARGO_BIN_EXE_config-tools"))
+        let result = Command::new(env!("CARGO_BIN_EXE_workstation-tools"))
             .args(["test-parallel", "--lib"])
             .current_dir(root)
             .env(

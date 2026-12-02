@@ -787,10 +787,10 @@ pub(crate) fn test_install_command() -> Result<()> {
         "--home".to_string(),
         home.path().display().to_string(),
     ])?;
-    let installed_binary = home.path().join(".local/bin/config-tools");
+    let installed_binary = home.path().join(".local/bin/workstation-tools");
     if !installed_binary.is_file() {
         return Err(format!(
-            "install should create runnable config-tools binary at {}",
+            "install should create runnable workstation-tools binary at {}",
             installed_binary.display()
         ));
     }
@@ -800,13 +800,13 @@ pub(crate) fn test_install_command() -> Result<()> {
     }
     #[cfg(unix)]
     if fs::metadata(&installed_binary)
-        .map_err(|err| format!("cannot inspect installed config-tools binary: {err}"))?
+        .map_err(|err| format!("cannot inspect installed workstation-tools binary: {err}"))?
         .permissions()
         .mode()
         & 0o111
         == 0
     {
-        return Err("installed config-tools binary should be executable".to_string());
+        return Err("installed workstation-tools binary should be executable".to_string());
     }
     run_command(
         home.path(),
@@ -1209,7 +1209,9 @@ pub(crate) fn test_link_safety() -> Result<()> {
         .tempdir()
         .map_err(|err| format!("cannot create binary conflict home: {err}"))?;
     create_codex_system_skills(binary_conflict_home.path())?;
-    let binary_conflict = binary_conflict_home.path().join(".local/bin/config-tools");
+    let binary_conflict = binary_conflict_home
+        .path()
+        .join(".local/bin/workstation-tools");
     fs::create_dir_all(
         binary_conflict
             .parent()
@@ -1224,8 +1226,8 @@ pub(crate) fn test_link_safety() -> Result<()> {
         "--home".to_string(),
         binary_conflict_home.path().display().to_string(),
     ])
-    .expect_err("install should reject unrelated config-tools binary target");
-    if !binary_conflict_error.contains("managed config-tools binary") {
+    .expect_err("install should reject unrelated workstation-tools binary target");
+    if !binary_conflict_error.contains("managed workstation-tools binary") {
         return Err(format!(
             "unexpected binary conflict error: {binary_conflict_error}"
         ));
@@ -1234,7 +1236,7 @@ pub(crate) fn test_link_safety() -> Result<()> {
         .map_err(|err| format!("cannot read binary conflict fixture: {err}"))?
         != "do not replace"
     {
-        return Err("install replaced unrelated config-tools binary target".to_string());
+        return Err("install replaced unrelated workstation-tools binary target".to_string());
     }
     Ok(())
 }

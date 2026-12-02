@@ -35,7 +35,7 @@ pub fn run() -> std::process::ExitCode {
     if std::env::args_os().next().is_some_and(|p| {
         std::path::Path::new(&p)
             .file_name()
-            .is_some_and(|n| n == "config-tools")
+            .is_some_and(|n| n == "workstation-tools")
     }) {
         match cli::run() {
             Ok(code) => code,
