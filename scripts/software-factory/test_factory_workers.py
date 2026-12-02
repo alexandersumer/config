@@ -3,6 +3,8 @@
 
 import json
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -88,18 +90,32 @@ class RobustnessTests(unittest.TestCase):
 
     def test_scope_requires_verified_responder_ids(self):
         scope = {
-            "site": "ops", "bitbucket_workspace": "acme", "main_repos": ["test"],
+            "site": "ops",
             "soak_repo": "test", "soak_pattern": "soak",
             "routes": {"Platform": ["team-0000000000"]},
         }
         with tempfile.TemporaryDirectory() as workspace:
+            inventory = Path(workspace) / ".artifacts/software-factory/repositories.json"
+            inventory.parent.mkdir(parents=True)
+            inventory.write_text(json.dumps({
+                "bitbucket_workspace": "acme",
+                "repositories": {"test": ["reliability"], "agent-memory": ["intake", "review"]},
+            }))
             path = Path(workspace) / "scope.json"
             path.write_text(json.dumps(scope))
-            self.assertEqual(ROBUSTNESS["read_scope"](path), scope)
+            self.assertEqual(ROBUSTNESS["read_scope"](path, workspace), {
+                **scope, "bitbucket_workspace": "acme", "main_repos": ["test"],
+            })
+            subprocess_result = subprocess.check_output([
+                sys.executable, ROOT / "repository_scope.py", "--workspace", workspace, "--lane", "intake",
+            ])
+            self.assertEqual(json.loads(subprocess_result), {
+                "bitbucket_workspace": "acme", "repositories": ["agent-memory"],
+            })
             scope["routes"]["Platform"] = []
             path.write_text(json.dumps(scope))
             with self.assertRaisesRegex(ROBUSTNESS["IncompleteScan"], "routes"):
-                ROBUSTNESS["read_scope"](path)
+                ROBUSTNESS["read_scope"](path, workspace)
 
     def test_acknowledged_p1_stays_due_after_48_hours(self):
         result = self.observe({self.alert["id"]: self.alert})

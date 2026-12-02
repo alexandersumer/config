@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 
+from repository_scope import repository_scope
+
 
 TWG = str(Path.home() / ".local/bin/twg")
 WORKCTL = str(Path.home() / ".local/bin/workctl")
@@ -378,7 +380,7 @@ def scan_with_receipt(state, now, workspace, checkpoint):
     except IncompleteScan as error:
         issue = str(error)
     try:
-        result = scan(state, now, read_scope(checkpoint.with_name("scope.json")), due_work(workspace))
+        result = scan(state, now, read_scope(checkpoint.with_name("scope.json"), workspace), due_work(workspace))
         if run:
             result["factory_run"] = int(run)
             state["receipts"][-1]["factory_run"] = int(run)
@@ -404,18 +406,17 @@ def scan_with_receipt(state, now, workspace, checkpoint):
     return result
 
 
-def read_scope(path):
+def read_scope(path, workspace):
     try:
         scope = json.loads(path.read_text())
-        for key in ("site", "bitbucket_workspace", "soak_repo", "soak_pattern"):
+        for key in ("site", "soak_repo", "soak_pattern"):
             if not re.fullmatch(r"[a-zA-Z0-9_.-]+", scope[key]):
                 raise ValueError(key)
-        repos = scope["main_repos"]
+        inventory = repository_scope(workspace, "reliability")
+        repos = inventory["repositories"]
         routes = scope["routes"]
-        if not isinstance(repos, list) or not repos or any(
-            not re.fullmatch(r"[a-zA-Z0-9_.-]+", repo) for repo in repos
-        ):
-            raise ValueError("main_repos")
+        if not repos or scope["soak_repo"] not in repos:
+            raise ValueError("reliability scope needs main repositories and its soak repository")
         if not isinstance(routes, dict) or not routes or any(
             not re.fullmatch(r"[a-zA-Z0-9 _.()-]+", route)
             or not isinstance(teams, list) or not teams
@@ -423,7 +424,7 @@ def read_scope(path):
             for route, teams in routes.items()
         ):
             raise ValueError("routes")
-        return scope
+        return {**scope, "bitbucket_workspace": inventory["bitbucket_workspace"], "main_repos": repos}
     except (OSError, ValueError, TypeError, KeyError) as error:
         raise IncompleteScan(f"read robustness scope at {path}: {error}") from error
 
