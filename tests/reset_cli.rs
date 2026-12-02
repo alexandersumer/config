@@ -2029,7 +2029,7 @@ fn late_timeout_verifies_applied_reset_without_following_a_new_remote_tip() {
     let dir = f.shim(&format!(
         r#"
 for arg in "$@"; do
-    if [ "$arg" = --hard ]; then
+    if [ "$arg" = --keep ]; then
         if [ ! -e '{}' ]; then
             PATH="$FIXTURE_REAL_PATH" git "$@" || exit $?
             PATH="$FIXTURE_REAL_PATH" git -C '{}' update-ref refs/heads/main '{}' || exit $?
@@ -2077,7 +2077,7 @@ fn late_timeout_preserves_local_edits_and_marks_the_checkout_unverified() {
     let f = Fixture::new();
     let dir = f.shim(
         r#"for arg do
-            if [ "$arg" = --hard ]; then
+            if [ "$arg" = --keep ]; then
                 PATH="$FIXTURE_REAL_PATH" git "$@" || exit $?
                 printf 'precious local edit' > file
                 sleep 45
@@ -3249,6 +3249,29 @@ fn reset_regression_shared_directories_protect_case_aliases() {
             fs::read_to_string(f.repo.join(".claude/SETTINGS.json")).unwrap(),
             "precious"
         );
+    }
+}
+
+#[test]
+fn reset_preserves_unicode_filesystem_aliases() {
+    for ignored in [false, true] {
+        let f = Fixture::new();
+        f.push_file("Σ.txt");
+        let private = f.repo.join("ς.txt");
+        fs::write(&private, "local work").unwrap();
+        let aliased = f.repo.join("Σ.txt").exists();
+        if ignored {
+            fs::write(f.repo.join(".git/info/exclude"), "ς.txt\n").unwrap();
+        }
+        let out = f.run(&f.repo, &[]);
+        if aliased {
+            failure(&out, "would be overwritten");
+            assert_eq!(git(&f.repo, &["rev-parse", "HEAD"]), f.old);
+        } else {
+            success(&out);
+            assert_eq!(fs::read_to_string(f.repo.join("Σ.txt")).unwrap(), "remote");
+        }
+        assert_eq!(fs::read_to_string(&private).unwrap(), "local work");
     }
 }
 

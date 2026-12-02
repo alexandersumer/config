@@ -387,7 +387,7 @@ def collapse_superseded_gates(
     accepted_shas: set[str],
     scoped_to_head: bool,
 ) -> tuple[list[tuple[str, dict[str, Any]]], list[dict[str, Any]]]:
-    groups: dict[tuple[str, str, str], list[int]] = {}
+    groups: dict[tuple[str, str, str, str | None, str | None], list[int]] = {}
     for index, (surface, gate) in enumerate(records):
         identity = gate_identity(gate)
         sha = gate_sha(gate)
@@ -395,11 +395,15 @@ def collapse_superseded_gates(
             sha = head_sha
         if identity is None or sha is None:
             continue
-        groups.setdefault((surface, identity, canonical_sha(sha, accepted_shas)), []).append(index)
+        app = gate.get("app")
+        app_id = short_sha(first_present(app, ("id", "slug"))) if isinstance(app, dict) else None
+        workflow = short_sha(first_present(gate, ("workflow_id", "workflow_name")))
+        group = (surface, identity, canonical_sha(sha, accepted_shas), app_id, workflow)
+        groups.setdefault(group, []).append(index)
 
     superseded_indexes: set[int] = set()
     superseded: list[dict[str, Any]] = []
-    for (surface, identity, sha), indexes in groups.items():
+    for (surface, identity, sha, _, _), indexes in groups.items():
         if len(indexes) < 2:
             continue
         ordered = [(index, gate_order(records[index][1])) for index in indexes]

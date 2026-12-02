@@ -148,48 +148,63 @@ impl Runtime {
         result
     }
     fn serve(&mut self, origin: &Path) -> String {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .expect("loopback networking required")
-            .local_addr()
-            .unwrap()
-            .port();
-        let log = File::create(self.artifacts.join("git-daemon.log")).unwrap();
-        let mut cmd = self.command(self.root(), "git");
-        cmd.args([
-            "daemon",
-            "--verbose",
-            "--export-all",
-            "--strict-paths",
-            "--listen=127.0.0.1",
-        ])
-        .arg(format!("--port={port}"))
-        .arg(format!("--base-path={}", self.root().display()))
-        .arg(origin)
-        .stdout(log.try_clone().unwrap())
-        .stderr(log)
-        .process_group(0);
-        self.daemon = Some(cmd.spawn().expect("git daemon is required, not optional"));
-        let url = format!("git://127.0.0.1:{port}/origin.git");
         let deadline = Instant::now() + common::time(10);
-        loop {
+        'bind: for _ in 0..5 {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .expect("loopback networking required")
+                .local_addr()
+                .unwrap()
+                .port();
+            let log_path = self.artifacts.join("git-daemon.log");
+            let log = File::create(&log_path).unwrap();
             let mut cmd = self.command(self.root(), "git");
-            cmd.args(["ls-remote", "--symref", &url, "HEAD"]);
-            let out = self.run(cmd);
-            if out.status.success() {
-                assert!(text(&out).contains("ref: refs/heads/trunk\tHEAD"));
-                return url;
+            cmd.args([
+                "daemon",
+                "--verbose",
+                "--export-all",
+                "--strict-paths",
+                "--listen=127.0.0.1",
+            ])
+            .arg(format!("--port={port}"))
+            .arg(format!("--base-path={}", self.root().display()))
+            .arg(origin)
+            .env("LC_ALL", "C")
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .process_group(0);
+            self.daemon = Some(cmd.spawn().expect("git daemon is required, not optional"));
+            let url = format!("git://127.0.0.1:{port}/origin.git");
+            loop {
+                let exited = self.daemon.as_mut().unwrap().try_wait().unwrap();
+                let log = fs::read_to_string(&log_path).unwrap();
+                if let Some(status) = exited {
+                    self.daemon.take();
+                    if log.contains("Address already in use") && Instant::now() < deadline {
+                        continue 'bind;
+                    }
+                    panic!("Git daemon exited ({status}): {log}");
+                }
+                // Wait for this daemon to bind before accepting a protocol response.
+                if log.contains("Ready to rumble") {
+                    let mut cmd = self.command(self.root(), "git");
+                    cmd.args(["ls-remote", "--symref", &url, "HEAD"]);
+                    let out = self.run(cmd);
+                    assert!(
+                        out.status.success(),
+                        "Git protocol readiness failed: {}",
+                        text(&out)
+                    );
+                    assert!(text(&out).contains("ref: refs/heads/trunk\tHEAD"));
+                    return url;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "Git daemon did not become ready: {log}"
+                );
+                thread::sleep(Duration::from_millis(20));
             }
-            assert!(
-                self.daemon.as_mut().unwrap().try_wait().unwrap().is_none(),
-                "Git daemon exited; inspect git-daemon.log"
-            );
-            assert!(
-                Instant::now() < deadline,
-                "Git protocol readiness failed: {}",
-                text(&out)
-            );
-            thread::sleep(Duration::from_millis(20));
         }
+        panic!("Could not bind a Git daemon after five attempts");
     }
 }
 

@@ -39,7 +39,7 @@ def queue(workspace, mode):
     states = ("active", "ready") if mode == "start" else ("active", "waiting", "blocked")
     for state in states:
         for offset in (0, 200, 400):
-            page = factory(workspace, "list", "--state", state, "--limit", "200", "--offset", str(offset)).get("items")
+            page = factory(workspace, "list", "--owner", "resume", "--state", state, "--limit", "200", "--offset", str(offset)).get("items")
             if not isinstance(page, list) or len(page) > 200:
                 raise IntakeError("unexpected factory work page")
             for item in page:

@@ -167,7 +167,7 @@ impl Git {
         Self::open(cwd, None)
     }
     pub fn for_verification(cwd: PathBuf) -> Result<Self, String> {
-        Self::open(cwd, Some(Instant::now() + Duration::from_secs(5)))
+        Self::open(cwd, Some(Instant::now() + Duration::from_secs(30)))
     }
     fn open(cwd: PathBuf, deadline: Option<Instant>) -> Result<Self, String> {
         let (code, out, err) = capture_with_deadline(

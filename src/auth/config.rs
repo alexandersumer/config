@@ -40,7 +40,7 @@ pub(crate) struct Options {
     #[arg(long, default_value = "180", value_parser = clap::value_parser!(u64).range(1..=900))]
     pub login_timeout: u64,
 }
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize)]
 #[serde(tag = "provider", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Target {
     Bitbucket {
@@ -188,7 +188,7 @@ pub(crate) fn targets(options: &Options) -> Result<Vec<Target>, String> {
             scoped.profile = profile.clone();
             scoped.include_profiles.clear();
             for target in targets(&scoped)? {
-                if seen.insert(target.label()) {
+                if seen.insert(target.clone()) {
                     combined.push(target);
                 }
             }
@@ -277,7 +277,7 @@ pub(crate) fn targets(options: &Options) -> Result<Vec<Target>, String> {
         target.validate()?;
     }
     let mut unique = std::collections::BTreeSet::new();
-    if !selected.iter().all(|t| unique.insert(t.label())) {
+    if !selected.iter().all(|t| unique.insert(t)) {
         return Err("Duplicate credential target in auth profile".into());
     }
     Ok(selected)

@@ -99,7 +99,7 @@ new attempts are capped at four concurrent repositories. A further disconnect
 under the reduced limit serializes new attempts. Already running attempts continue,
 and the lower limit lasts for the rest of that run. Authentication, locks, and
 safety refusals are not retried. For a
-timeout during or just after the hard reset, a separate five-second read-only
+timeout during or just after the checkout reset, a separate 30-second read-only
 check can confirm the exact branch, commit, upstream, and clean checkout. If
 the checkout may have changed and that result cannot be verified, the target
 requires inspection before another reset. Failures show the number of attempts and a bounded,

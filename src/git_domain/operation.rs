@@ -799,7 +799,8 @@ impl Operation {
         checkout_action(
             &self.git,
             partial,
-            &["reset", "--no-recurse-submodules", "--hard", &oid],
+            // Git checks filesystem aliases and refuses overwriting local files.
+            &["reset", "--no-recurse-submodules", "--keep", &oid],
         )?;
         self.stage("post-reset verification")?;
         self.clean()?;

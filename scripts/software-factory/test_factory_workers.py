@@ -36,7 +36,8 @@ class ResumeTests(unittest.TestCase):
             if command == "release":
                 return {"released": True}
             if command == "list":
-                return {"items": [item for item in (checks, build) if item["state"] == args[1]]}
+                self.assertEqual(args[:3], ("--owner", "resume", "--state"))
+                return {"items": [item for item in (checks, build) if item["state"] == args[3]]}
             self.fail(f"unexpected factory write: {command}")
 
         with patch.dict(queue.__globals__, factory=factory), patch.object(RESUME["time"], "time", return_value=NOW):
@@ -55,7 +56,8 @@ class ResumeTests(unittest.TestCase):
 
         def factory(workspace, command, *args):
             self.assertEqual(command, "list")
-            return {"items": [gate] if args[1] == "blocked" else []}
+            self.assertEqual(args[:3], ("--owner", "resume", "--state"))
+            return {"items": [gate] if args[3] == "blocked" else []}
 
         with patch.dict(queue.__globals__, factory=factory), patch.object(RESUME["time"], "time", return_value=NOW):
             self.assertEqual(queue("/fixture", "resume")["recheck"], [gate])
@@ -71,6 +73,20 @@ class RobustnessTests(unittest.TestCase):
             "count": 1,
         }
         self.state = {}
+
+    def test_due_work_filters_owner_before_pagination(self):
+        due_work = ROBUSTNESS["due_work"]
+        item = {"owner": "robustness", "key": "alert", "state": "ready", "due": NOW}
+
+        def factory(workspace, command, *args):
+            self.assertEqual(command, "list")
+            self.assertEqual(args[:3], ("--owner", "robustness", "--due"))
+            return {"items": [item]}
+
+        with patch.dict(due_work.__globals__, factory=factory):
+            result = due_work("/fixture")
+        self.assertTrue(result["coverage"]["complete"])
+        self.assertEqual(result["items"], [item])
 
     def observe(self, opened, *, complete=True, recent=None):
         scope = {"main_repos": ["test"], "soak_repo": "test", "soak_pattern": "soak", "routes": {"test": []}}

@@ -116,8 +116,9 @@ sessions, and registry credentials require their own checks; see the
 
 Bitbucket, TWG, Atlas, and Kerberos checks can overlap. Targets within each provider stay
 sequential, and browser/MFA issuance runs one flow at a time. Reports retain
-profile order. Concurrent preflights share a whole-operation lock; use
-`--coordination-timeout SECONDS` to change its wait independently of `--timeout`.
+profile order. Concurrent preflights using the same home directory share a lock
+under `~/.local/state/workctl`. Use `--coordination-timeout SECONDS` to change its
+wait independently of `--timeout`.
 
 Complete browser or MFA prompts when requested. `--non-interactive` permits
 silent refresh but prevents browser/MFA issuance. Known expiry must meet

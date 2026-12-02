@@ -194,8 +194,17 @@ fn synchronize_canonical(worktree: &Path, tip: &str) -> Result<String> {
             "{label} has local commits that are not in {REMOTE}/main"
         ));
     }
-    git(&canonical, &["merge", "--quiet", "--ff-only", tip])
-        .map_err(|reason| format!("{label} could not fast-forward: {reason}"))?;
+    git(
+        &canonical,
+        &[
+            "merge",
+            "--quiet",
+            "--ff-only",
+            "--no-overwrite-ignore",
+            tip,
+        ],
+    )
+    .map_err(|reason| format!("{label} could not fast-forward: {reason}"))?;
     Ok(format!(
         "Canonical checkout {label} fast-forwarded to {}.",
         short(tip)

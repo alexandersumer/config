@@ -4162,6 +4162,7 @@ finally:
 fn inspection_revalidates_only_owned_registration_races_and_preserves_new_data() {
     for mode in ["owned", "unknown", "idle", "repeated", "commondir"] {
         let f = Fixture::new();
+        let pace = common::pace();
         let fast = f.temp.path().join("zz-fast-worktree");
         git(
             &f.repo,
@@ -4182,7 +4183,7 @@ fn inspection_revalidates_only_owned_registration_races_and_preserves_new_data()
 root = pathlib.Path(os.environ['PROBE_STATE'])
 args = sys.argv[1:]; mode = os.environ['PROBE_MODE']
 def wait(name):
-    deadline = time.monotonic() + 10 * int(os.environ.get('WORKCTL_TEST_PACE', '1'))
+    deadline = time.monotonic() + 45 * int(os.environ['WORKCTL_TEST_PACE'])
     while not (root / name).exists():
         if time.monotonic() > deadline: sys.exit(74)
         time.sleep(.01)
@@ -4234,9 +4235,10 @@ esac
                 "--jobs",
                 "2",
                 "--timeout",
-                common::secs(15).to_string().as_str(),
+                (60 * pace).to_string().as_str(),
             ])
             .arg(if mode == "idle" { &fast } else { &f.repo })
+            .env(common::PACE, pace.to_string())
             .env("PROBE_STATE", &state)
             .env("PROBE_GATE", &gate)
             .env("PROBE_FAST", fast.canonicalize().unwrap())
@@ -4248,7 +4250,8 @@ esac
             .spawn()
             .unwrap();
         let injected = state.join("injected");
-        let until = Instant::now() + common::time(10);
+        // Both workers may run many Git probes before reaching this rendezvous.
+        let until = Instant::now() + Duration::from_secs(30 * pace);
         while !injected.exists() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }

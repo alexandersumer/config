@@ -344,7 +344,7 @@ def due_work(workspace):
     order = {"active": 0, "ready": 1, "waiting": 2, "blocked": 3}
     try:
         for offset in (0, 200, 400):
-            page = factory(workspace, "list", "--due", "--limit", "200", "--offset", str(offset))["items"]
+            page = factory(workspace, "list", "--owner", "robustness", "--due", "--limit", "200", "--offset", str(offset))["items"]
             if not isinstance(page, list) or len(page) > 200:
                 raise ValueError("unexpected work list")
             for item in page:

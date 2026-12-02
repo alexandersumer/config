@@ -125,6 +125,7 @@ impl Fixture {
                 format!("{}:/usr/bin:/bin", self.root.path().join("bin").display()),
             )
             .env("TMPDIR", self.root.path())
+            .env("HOME", self.root.path())
             .env("TERM", "dumb")
             .env("NO_COLOR", "1")
             .env("COLUMNS", "80")
@@ -685,10 +686,9 @@ fn activation_prompt_is_visible_before_provider_completes_and_no_secret_leaks() 
 #[test]
 fn unsafe_symlink_fifo_or_public_coordination_file_is_refused_without_mutation() {
     let f = Fixture::new(json!({}));
-    let lock = f
-        .root
-        .path()
-        .join(format!("workctl-auth-{}.lock", unsafe { libc::geteuid() }));
+    let lock = f.root.path().join(".local/state/workctl/auth.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::set_permissions(lock.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
     let victim = f.root.path().join("victim");
     fs::write(&victim, "preserve").unwrap();
     symlink(&victim, &lock).unwrap();
@@ -1645,6 +1645,73 @@ fn cancellation_cleans_multiple_workers_and_does_not_launch_queued_interaction()
     }
     f.state(json!({}));
     f.run(&["--check"], 0); // Every worker stopped and the coordination lock released.
+}
+
+#[test]
+fn composed_profiles_keep_the_default_and_a_named_active_account_distinct() {
+    let f = Fixture::new(json!({"bb_inactive":true, "bb_other_active":true}));
+    let config = f.root.path().join("accounts.json");
+    fs::write(
+        &config,
+        json!({"schema_version":1, "profiles":{
+            "default-account":[{"provider":"bitbucket"}],
+            "named-account":[{"provider":"bitbucket","account":"active"}],
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let result = f.run(
+        &[
+            "--check",
+            "--config",
+            config.to_str().unwrap(),
+            "--profile",
+            "default-account",
+            "--include-profile",
+            "named-account",
+        ],
+        1,
+    );
+    assert_eq!(result["targets"][0]["account"], "other");
+    assert_eq!(result["targets"][1]["status"], "failed");
+    assert!(result["targets"][1]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("inactive"));
+}
+
+#[test]
+fn coordination_is_shared_across_temporary_directories() {
+    let f = Fixture::new(json!({"hold_keys":["atlas-cache-splunk.paas-inf.net"]}));
+    let first = f.start(&["--profile", "logs", "--check"]);
+    f.started("atlas-cache-splunk.paas-inf.net");
+    let other_temp = f.root.path().join("other-temp");
+    fs::create_dir(&other_temp).unwrap();
+    let second = f
+        .command(&[
+            "auth",
+            "preflight",
+            "--json",
+            "--profile",
+            "logs",
+            "--check",
+            "--coordination-timeout",
+            &common::secs(1).to_string(),
+            "--timeout",
+            &common::secs(2).to_string(),
+        ])
+        .env("TMPDIR", other_temp)
+        .output()
+        .unwrap();
+    f.release("atlas-cache-splunk.paas-inf.net");
+    first.finish(0);
+    assert_eq!(second.status.code(), Some(1), "{}", text(&second));
+    assert!(
+        text(&second).contains("coordination deadline"),
+        "{}",
+        text(&second)
+    );
+    assert_eq!(f.calls().len(), 1);
 }
 
 #[test]

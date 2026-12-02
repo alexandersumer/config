@@ -272,6 +272,23 @@ fn publish_with_nothing_new_still_brings_the_canonical_checkout_up_to_date() {
     assert_eq!(f.canonical_head(), theirs);
 }
 
+#[test]
+fn publish_preserves_an_ignored_file_the_new_tip_would_track() {
+    let f = Fixture::new();
+    let before = f.canonical_head();
+    fs::write(f.canonical.join(".git/info/exclude"), "notes.local\n").unwrap();
+    fs::write(f.canonical.join("notes.local"), "local work").unwrap();
+    let theirs = f.concurrent_push("notes.local");
+    let output = f.publish(&f.task);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    assert_eq!(f.canonical_head(), before);
+    assert_eq!(f.origin_tip(), theirs);
+    assert_eq!(
+        fs::read_to_string(f.canonical.join("notes.local")).unwrap(),
+        "local work"
+    );
+}
+
 fn pre_push(dir: &Path, remote: &str, url: &str, updates: &str, marked: bool) -> Output {
     use std::io::Write;
     let mut command = Command::new(BIN);

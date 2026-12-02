@@ -10,10 +10,26 @@ use std::os::unix::{
 use std::path::{Path, PathBuf};
 
 fn root() -> Result<PathBuf, String> {
-    let root = std::env::var_os("WORKCTL_STATE_DIR")
+    let root = match std::env::var_os("WORKCTL_STATE_DIR") {
+        Some(path) => PathBuf::from(path),
+        None => home_state()?,
+    };
+    private_directory(root)
+}
+
+fn home_state() -> Result<PathBuf, String> {
+    std::env::var_os("HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state/workctl")))
-        .ok_or("HOME unavailable; cannot persist operation intent")?;
+        .filter(|home| home.is_absolute())
+        .map(|home| home.join(".local/state/workctl"))
+        .ok_or_else(|| "Absolute HOME unavailable for workctl state".into())
+}
+
+pub(crate) fn auth_coordination_file() -> Result<PathBuf, String> {
+    Ok(private_directory(home_state()?)?.join("auth.lock"))
+}
+
+fn private_directory(root: PathBuf) -> Result<PathBuf, String> {
     if !root.exists() {
         fs::DirBuilder::new()
             .recursive(true)

@@ -288,7 +288,11 @@ impl Lock {
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let uid = unsafe { libc::geteuid() };
-        let path = std::env::temp_dir().join(format!("workctl-{operation}-{uid}.lock"));
+        let path = if operation == "auth" {
+            crate::history::auth_coordination_file()?
+        } else {
+            std::env::temp_dir().join(format!("workctl-{operation}-{uid}.lock"))
+        };
         let subject = if operation == "auth" {
             "auth"
         } else {

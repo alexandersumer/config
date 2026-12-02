@@ -143,6 +143,19 @@ def main() -> int:
             False,
         ),
         (
+            "independent_producers_with_the_same_check_name_keep_red_evidence",
+            {
+                **complete,
+                "checks": [
+                    gate("FAILED", app={"id": 10}, completed_at="2026-07-15T00:00:00Z", required=True),
+                    gate("SUCCESSFUL", app={"id": 20}, completed_at="2026-07-15T00:05:00Z", required=True),
+                ],
+            },
+            1,
+            "needs-local-fix",
+            False,
+        ),
+        (
             "newer_green_status_supersedes_older_red_attempt",
             {
                 **complete,
