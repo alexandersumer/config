@@ -31,7 +31,7 @@ Fix the root cause in application code, an incorrect intended-behavior test, fix
 
 No suppressions, baselines, skipped/deleted/weakened tests, sleeps, broad catches, silent fallbacks, fake success exits, retry wrappers that hide the defect, or code that dodges the checker. Dependency, build config, or test-infra changes are allowed only when the captured evidence proves they are the minimal root-cause fix.
 
-Do not blindly rerun the same command or CI job; each run must follow a fix, narrow the hypothesis, or add a diagnostic. A failed fix attempt is evidence for the next hypothesis, not a reason to stop. When logs or access are denied, renew access once with `auth-preflight` and retry. Stop with a concrete blocker only when access is still denied, CI is unavailable, or product intent is ambiguous.
+Do not blindly rerun the same command or CI job; each run must follow a fix, test a focused hypothesis, add a diagnostic, or retry a demonstrated transient failure. A failed fix attempt is evidence for the next hypothesis, not a reason to stop. When access fails, recover the exact credential with `auth-preflight` and retry the authorized path. Use an equivalent evidence source or targeted local reproduction when available. Keep an unavailable hosted check unverified and finish independent fixes.
 
 ## Verify
 

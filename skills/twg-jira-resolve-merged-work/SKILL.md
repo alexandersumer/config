@@ -8,8 +8,8 @@ description: >
 
 # twg-jira-resolve-merged-work
 
-Resolve stale Jira workitems only when merged PR evidence is strong. Plan first;
-mutate only after approval.
+Resolve stale Jira workitems only when merged PR evidence is strong and the
+transitions are authorized.
 
 Use root `twg`: plan from `twg help-map` and reuse its batched describe contracts.
 Use `twg help describe <path>` only when required details are missing. Never guess board,
@@ -34,9 +34,11 @@ Accept one Jira scope:
 - Epic key.
 - Jira space/project key.
 
-Default to dry run. Ask before mutating unless the user requests reviewed
-execution. Use a bounded window; otherwise inspect recent active/completed
-sprint work and nearby PR merge dates.
+Default to dry run for discovery and broad cleanup. An explicit request to
+transition named workitems can proceed after verifying the exact matches and
+transitions. For a bulk scope, ask for approval of the candidate set unless the
+user has already approved it. Use a bounded window. If none is given, inspect
+recent active/completed sprint work and nearby PR merge dates.
 
 ## Workflow
 
@@ -90,7 +92,8 @@ sprint work and nearby PR merge dates.
      in commit/search-code evidence.
    - Low: fuzzy similarity, same author only, unknown repo, or ambiguity.
 
-8. Produce the dry-run plan.
+8. Produce the dry-run plan, or use the verified rows to execute an already
+   authorized transition.
    - Table columns: workitem key/title, current status, proposed transition,
      confidence, brief rationale, PR title/URL, merge date, last Jira update,
      link/repo proposal, PR title-fix proposal, skipped reason, and verification.
@@ -99,7 +102,8 @@ sprint work and nearby PR merge dates.
 
 ## Mutations
 
-Only mutate after explicit approval of the exact rows or plan.
+Mutate only the exact rows and actions the user authorized. A request to
+transition a named workitem does not by itself authorize link or PR title edits.
 
 - Transition: list transitions first, then use only the approved done/resolved
   target.

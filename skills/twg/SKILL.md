@@ -49,15 +49,12 @@ For other tasks or unclear syntax, follow **Plan First**.
 
 ## Plan First
 
-1. Run `twg help-map`; `*` marks writes. Do not pipe it through `head`.
-2. Describe the selected commands in one call (up to 10):
-   `twg help describe "<a>" "<b>"`. Reuse those contracts.
-3. After contract review, plan internally between `### Plan` and `### End plan`.
-   Give one step per call: exact command paths, inputs, flags, dependencies, and unknowns linked to their producer steps.
-   Append the plan after all commands in the first execution shell call, with `#` before each line.
-   Print only on user request or for clarification or approval.
-4. Batch independent reads, separated by `;` (`&&` for dependencies).
-   Pipe JSON to `jq` only with `set -o pipefail`; check error fields.
+1. Reuse a documented command or a contract verified in this session. Use a scoped
+   `twg help-map` when the command family is unknown, and `twg help describe`
+   for unfamiliar flags or write contracts.
+2. Identify the exact target and dependencies before a multi-step write. For
+   routine reads, execute the known command directly. Batch independent reads.
+   When parsing JSON, check both command exit status and provider errors.
 
 If a command is unclear, run `twg help <terms>`. For more guidance, run
 `twg help discover-skills "<intent>"`, then follow `next.loadReference` or
@@ -143,7 +140,7 @@ Log restrictions are not evidence of auth failure.
 
 1. Give the first call all known references.
 2. Check current claims against live fields. Date past evidence; report unknown facts.
-3. Stop at the first policy denial, or when the same error repeats.
+3. Stop the denied operation and respect its policy. After a repeated unchanged error, switch to a supported source for the same authorized evidence or continue independent work.
 4. Treat a named project or service as exact. Keep its qualifiers and check that you found it. Use a renamed or successor item only if a source says so. If you find no evidence, say so.
 
 ## Batch Reads

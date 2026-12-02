@@ -11,9 +11,9 @@ One shipped increment, one status poll, or a report of what remains is not an en
 
 ## Authorization
 
-Invoking this skill authorizes the whole delivery path without further confirmation: edit, test, commit, push, open or update a PR where the repository uses them, complete required forms and gates, rerun checks, address review feedback, renew credentials, merge your PR once its required approvals and checks pass, and run in dev or staging when acceptance needs live evidence. Change production only when the request or repository instructions call for it.
+Carry existing authorization through the requested outcome. For an end-to-end engineering delivery, use the repository workflow to edit, test, publish, address feedback, rerun checks, and verify acceptance. Merge once in scope and required gates pass. Run dev or staging verification within authorized targets and limits. Production changes require authorization for the actual action.
 
-Confirm before destroying or overwriting work you did not create, force-pushing, or acting beyond the requested outcome. A boundary on one action does not stop the rest.
+Use an isolated worktree when required. Ask before irreversible changes or scope expansion that the user has not already authorized. A boundary on one action does not stop the rest.
 
 Persistence never licenses a shortcut: do not weaken, skip, or bypass a check, fake a result, or act as someone else to clear a gate. The only ways out are a real fix or an honest blocker.
 
@@ -21,23 +21,23 @@ Persistence never licenses a shortcut: do not weaken, skip, or bypass a check, f
 
 When the Resume heartbeat restarted this chat, use the absolute workspace path and read due factory work with `workctl --json factory --workspace WORKSPACE list --owner chat:HOST/ID --due`. If the chat ID is unavailable, filter by the complete provider repository slug and match the existing task. Confirm the action fits the user's latest scope and take it before repeating earlier checks.
 
-1. **Fix the criteria.** For a Jira key, use `project` to resolve the repository, spec, and worktree and check active ownership before writing. Write the outcome as observable acceptance criteria in the host's task list. Treat handoff notes and earlier claims as leads: verify them against the code, spec, and live state of the branch, reviews, hosted CI, and deployed revision. When another session or person is already working part of it, coordinate and take the rest.
-2. **Advance every open criterion, highest impact first.** Implement, fix, publish, or unblock it, and update affected specs and runbooks. When resuming after a stall, start from the recorded attempts and do the most promising untried action. Read status only when the result selects a concrete next action. For a sub-task use the matching skill, such as `execute-plan`, `fix-failures`, `git-publish`, `clear-merge-blockers`, or `e2e-live-check`; its final report is a step result, so return here.
-3. **Verify at the boundary.** Exercise the normal entry point and observe what users or callers see. For important regressions, show the same check failing for the intended reason on the baseline and passing with the fix. Verify hosted checks on the delivered commit and recheck after every change. For live acceptance, record the environment, deployed revision, and observed result. Local results do not verify hosted CI or a real environment, and a merge does not verify deployed behavior.
-4. **Re-read the criteria** after every result, wait, sub-skill, and context resume. While one is open and not blocked, go to step 2.
+1. **Fix the criteria.** For a Jira key, use `project` to resolve the repository, spec, and worktree and check active ownership before writing. For multi-step work, track observable acceptance criteria in the existing plan, task list, or working notes. Verify handoff claims against the owning source when they affect the next decision. When another session or person is already working part of it, coordinate and take the rest.
+2. **Advance every open criterion, highest impact first.** Implement, fix, publish, or unblock it, and update affected specs and runbooks. When resuming after a stall, start from the recorded attempts. Try the best untried route or act on new evidence. Read status only when the result selects a concrete next action. For a sub-task use the matching skill, such as `execute-plan`, `fix-failures`, `git-publish`, `clear-merge-blockers`, or `e2e-live-check`; its final report is a step result, so return here.
+3. **Verify at the boundary.** Exercise the normal entry point and observe what users or callers see. For important regressions, show the same check failing for the intended reason on the baseline and passing with the fix when safe. Verify applicable hosted checks on the delivered commit. For live acceptance, record the environment, deployed revision, and observed result. Local results do not verify hosted CI or a real environment, and a merge does not verify deployed behavior.
+4. **Update the criteria** when a result or resumed session changes the next action. Return to step 2 for any criterion you can advance.
 
 ## Not blockers
 
 The next action on each of these is yours:
 
-- **Pending, queued, or scheduled work:** a check, pipeline, merge queue, deploy, soak, or bot review. Work independent criteria, then wait inside the turn until it reaches a terminal state: block on a watch command or a sleep-and-check loop sized to the remaining runtime, and repeat it when it times out. Hand the wait to a background job only on a host that resumes you by itself when the job exits. One status poll is not a wait. Never end the turn on "CI is running" or "queued".
+- **Pending, queued, or scheduled work:** a check, pipeline, merge queue, deploy, soak, or bot review. Work independent criteria, then wait inside the turn until it reaches a terminal state: block on a watch command or a sleep-and-check loop sized to the remaining runtime, and repeat it when it times out. For a long wait or a future observation window, use an existing supported continuation only after verifying that it will resume at the right trigger. Preserve the exact next check and evidence. One status poll is not a wait. Never end the turn on "CI is running" or "queued".
 - **Failure:** a red check, rejected push, tool error, busy shared resource, or failed attempt. Diagnose it, then fix it, take another route, or retry after a pause. A failure you did not cause is still yours when the outcome needs that check green: fix it, or prove it fails without your change and name its owner.
 - **Expired or missing credential.** Use `auth-preflight` to attempt authorized recovery and retry the original operation. If a human sign-in or MFA step is required, follow the applicable approval and takeover rules. Look for an authorized source that can prove the same fact while access is pending.
 - **Choice with a defensible default.** Take the reversible option that best serves the outcome, note it for the report, and continue.
-- **Question for the user.** Finish everything that does not depend on the answer, then ask once in the report.
+- **Question for the user.** Ask the necessary question as soon as the dependency is clear, then finish independent work while waiting.
 - **Delegated or background work.** Keep working on what does not depend on it, and continue when it reports.
 - **Natural pause or sheer size:** a pushed commit, open PR, passing local tests, finished sub-skill, written plan, status summary, long remaining list, or lengthy session.
-- **Work you would call a follow-up, next step, or out of scope** when a criterion depends on it.
+- **An overlooked prerequisite** that is necessary and authorized for the agreed outcome. Ask only if satisfying it expands scope or needs new authority.
 
 ## Blockers
 
@@ -49,7 +49,7 @@ Record the specific dependency, evidence that it still applies, recovery or alte
 
 ## Exit gate
 
-For work another worker or a supported resume mechanism will continue, verify that it has accepted the exact next action and evidence, and that its trigger matches the dependency. For a time-gated check, record the earliest eligible time and confirm the wakeup will execute the check. A message delivery or a date in a note alone does not establish a continuation. Keep working on independently runnable criteria.
+For work another worker or a supported resume mechanism will continue, verify that it has accepted the exact next action and evidence, and that its trigger matches the dependency. For a time-gated check, record the earliest eligible time and verify the wakeup route, destination, and check. If the host cannot continue it, say which future check still needs an operator and when it becomes eligible. A message delivery or a date in a note alone does not establish a continuation. Keep working on independently runnable criteria.
 
 Before the final message, check each criterion for evidence after the last relevant change, a confirmed continuation, or a specific external dependency with the authorized paths exhausted. If any remaining action is yours, take it now. If the host tracks an active goal, mark it complete only when the requested outcome is actually achieved.
 

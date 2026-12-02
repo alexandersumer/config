@@ -12,7 +12,7 @@ Implement `$ARGUMENTS` or the most relevant discovered planning artifact.
 Implement every requirement in the requested scope in this turn: the whole artifact unless the user named a phase, chunk, or PR. Do not stop at scaffolding, types, TODOs, docs, unrelated green tests, or a finished first phase. Deliver reachable behavior through real repo entry points.
 
 Before editing:
-- read the artifact set end to end
+- read the requirements, dependencies, and acceptance checks for the requested scope
 - read applicable repo instructions, touched modules, and relevant tests; consult sibling features when they clarify an implementation choice
 - resolve stale paths and equivalent checks against current code when intent is clear; ask only about contradictions or changes that materially affect scope, behavior, or safety
 - identify the artifact and briefly note any material adaptation
@@ -23,7 +23,7 @@ Build production code, wiring, tests, and required docs/config together. Tests m
 
 Change test infrastructure or build config only when needed to implement or verify a planned requirement, using the smallest existing-compatible change. Add production dependencies only when required for planned behavior; broad dependency bumps remain out of scope. Do not add suppressions, baselines, skipped tests, or fake TODO placeholders.
 
-Validate through the proof policy: reuse proof when valid, otherwise run targeted checks before broader checks. Re-read the artifact and account for every in-scope requirement. While one is unimplemented or unverified and nothing outside your control prevents it, keep working. Defer a requirement only when the user descoped it or a concrete blocker prevents it; the plan's length, a failed first attempt, or a finished phase is not a reason. Evidence before claims: no fixed, complete, ready, or passing language without fresh or validly reused proof.
+Validate through the proof policy: reuse proof when valid, otherwise run targeted checks before broader checks. Re-read the artifact and account for every in-scope requirement. While one is unimplemented or unverified and nothing outside your control prevents it, keep working. Defer a requirement only when the user descoped it or a concrete blocker prevents it. Verify that the dependency is real, try safe alternatives, and continue independent requirements. Evidence before claims: no fixed, complete, ready, or passing language without fresh or validly reused proof.
 
 Final under 25 lines:
 ```text

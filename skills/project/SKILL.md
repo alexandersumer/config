@@ -1,6 +1,6 @@
 ---
 name: project
-description: Start, resume, or hand off a tracked project whose state lives in a Jira ticket and, where one exists, a spec. Use for `drive <KEY>`, other requests to continue from a ticket key, project starts, handoffs, and sweeps of recent untracked work.
+description: Start, resume, or hand off a tracked project with a Jira ticket and, where applicable, a spec. Use for drive followed by a Jira key, project starts, handoffs, and sweeps of untracked work.
 ---
 
 # Project
@@ -11,15 +11,15 @@ Use `twg-jira` for every Jira read and write, and the repository's planning inst
 
 ## Write boundary
 
-Invoking this skill authorizes creating, updating, commenting on, and transitioning tickets assigned to me. Ask once before creating an epic. Ask before closing, retitling, reassigning, or re-parenting a ticket that someone else reported or owns.
+Use the project's existing authorization for its tracking work. Create an epic when the user authorized that scope. Ask before closing, retitling, reassigning, or re-parenting tickets someone else reported or owns unless the exact action is already authorized.
 
 ## Start a project
 
-1. Find the tracker. Use the Jira space named in the request or in the repository instructions. Ask when neither names one.
-2. Search that space for an existing epic or ticket that covers the outcome, including unassigned and older ones. Adopt a match instead of creating a duplicate.
-3. Propose in one message the epic title, three to six slices that can each ship on their own, and whether a spec is warranted. A spec is warranted when the work fixes hard-to-change decisions such as data models, contracts, boundaries, or a staged rollout. For each expected PR, name any predecessor and the exact state required before merge, rollout, or cleanup. Record who releases a manual hold and who owns required live acceptance. Prefer independently shippable PRs. Proceed on confirmation.
-4. Create the epic and one ticket per slice, assigned to me. Give each an outcome, a done-when, and a link to its repository. The parent may carry the repository link when it applies to every slice. Leave out progress, PR state, and dates, which go stale.
-5. Set each ticket's real status, set the epic's priority explicitly, and apply the parent and labels that comparable tickets in the space use.
+1. Use the Jira space named in the request or repository instructions. Otherwise infer it from linked issues or clear repository ownership. Ask if the target remains unresolved.
+2. Search for an existing epic or ticket that covers the outcome, including unassigned and older ones. Adopt a match instead of creating a duplicate.
+3. Use one ticket for one delivery slice, or an epic for several independently shippable slices. Add a spec when the work fixes hard-to-change decisions such as a data model, contract, or staged rollout. For each expected PR, name any predecessor, exact release milestone, manual hold owner, and required live acceptance owner. Proceed within the authorized scope and ask only about a material unresolved choice.
+4. Create the agreed tickets assigned to me. Give each an outcome, a done-when, and a repository link. A parent may carry a shared repository link. Keep transient progress and PR state out of the description.
+5. Set each ticket's actual status. When creating an epic, set its priority explicitly. Apply the parent and labels used by comparable tickets.
 6. Create the worktree and branch named after the key of the slice being started. If it needs a spec, use the repository's planning instructions to author it and record the ticket key in its metadata.
 7. Once the spec is published, link its current location from Jira. Use a commit permalink or a PR that contains the spec diff so the link survives a branch deletion or archive. Verify the link points to the tracked slice.
 

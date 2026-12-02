@@ -7,11 +7,11 @@ description: "Clear PR merge blockers by persistently driving one concrete block
 
 Reuse proof only when it is visible, same-scope, after the last relevant edit, and not invalidated by touched files, config, dependencies, fixtures, generated output, runtime state, or environment. Otherwise run the narrowest check that proves the claim, artifact, or behavior; broaden only when risk or policy requires it. Final reports must separate reused proof, new commands, and checks not run.
 
-Clear merge blockers for `$ARGUMENTS` or the current branch's review. Work the next blocker that moves the PR toward green; this is not a full PR audit.
+Clear merge blockers for `$ARGUMENTS` or the current branch's review. Work the next actionable blocker. Put a held action aside while independent fixes, gate checks, or authorized task closures can proceed.
 
 ## Authorization
 
-A request to study, review, explain, or plan authorizes no writes, reruns, waits, or queue actions. A request to clear, fix, resolve, apply, publish, iterate, or keep going authorizes only: staging blocker fixes, coherent commits, fetching the exact remote target branch and merging it into the source branch when that is the repo-compatible update strategy, pushing to the configured upstream or `origin`, safe required-check reruns and bounded waits on current-sha gates when convention and permissions allow, and refreshing until `green` or an exact human/tooling blocker.
+A read-only request permits evidence gathering. A request to clear blockers authorizes the normal fixes and verification for that PR: isolated edits, coherent commits, repository-supported integration of the exact PR target, non-force pushes to the verified source branch, and required-check reruns when allowed. Follow the task and metadata rules below for provider updates.
 
 Do not create branches, open reviews, merge PRs, force-push, reset, discard, stash, rebase a published branch, resolve review threads, dismiss reviews, approve, post replies, or merge/restart a merge queue unless explicitly requested. Stop before any write on `main`, `master`, or the resolved remote default branch unless the user named it as the write target.
 
@@ -70,34 +70,34 @@ The snapshot is a JSON object. A saved provider payload works as-is for proving 
 {"head_sha": "abc1234", "relevant_shas_complete": true, "provider_snapshot_complete": true, "scoped_to_head": true, "statuses": [{"name": "build", "state": "SUCCESSFUL", "required": true}]}
 ```
 
-Exit 0 means complete and green for the latest SHA; nonzero output is blocker evidence. If the helper truly cannot run, any green claim is `tooling-blocked`; say why it added no evidence.
+Exit 0 means complete and green for the latest SHA; nonzero output is blocker evidence. If the helper cannot run after resolving the path, apply its same SHA, completeness, and terminal-state checks directly to fresh provider evidence. Only missing evidence limits the classification.
 
 ## One active blocker
 
-Before deep investigation or editing, name exactly one active blocker: type (`conflict`, `update-required`, `failed-check`, `comment-task`, `missing-or-pending-gate`, `human-policy`, `tooling-blocked`), id (PR plus check/pipeline UUID, comment/task id, conflict path, or gate), latest relevant SHA(s), the original provider evidence, and the next action. No blocker id, no work. No original evidence, no fix. No diff, target update, provider-state change, successful rerun, or new evidence, no claim of progress.
+Before deep investigation or editing, name exactly one active blocker: type (`conflict`, `update-required`, `failed-check`, `comment-task`, `missing-or-pending-gate`, `human-policy`, `tooling-blocked`), id (PR plus check/pipeline UUID, comment/task id, conflict path, or gate), latest relevant SHA(s), the original provider evidence, and the next action. If the exact gate or identity is still unknown, use the first evidence-backed diagnostic that can identify it. Distinguish a diagnostic result from a fix or provider-state change.
 
 ## Blocker snapshot
 
 1. If `$ARGUMENTS` names a PR, check, comment, file, conflict, pasted failure, or gate, make it the active blocker and inspect only enough surrounding state to act safely.
 2. Otherwise take one bounded snapshot: branch, upstream, remote default, working tree, unpushed commits, PR id, source/target branches, latest source SHA, mergeability/conflict/update state, current-sha checks and gates with required flags, unresolved comments and tasks, approval/draft state, and Jira/compliance messages. Read code, diffs, and logs only for the active blocker.
-3. Before any local write, resolve the review source repository, branch, head SHA, and the remote and destination ref that would receive the push. Prove that the selected remote has exactly one push URL identifying the review source repository, the destination ref is the review source branch, the current branch is the source branch, and the provider head SHA equals `HEAD` or is an ancestor with only coherent local commits ahead. If this cannot be proven, stop with the exact checkout blocker; this skill does not authorize switching branches.
-4. Ignore stale, resolved, outdated, or other-branch signals unless they still describe the active blocker. If there is no target review, no blocker data, or no way to separate blocker fixes from unrelated local changes, stop and report it.
+3. Before any local write, resolve the review source repository, branch, head SHA, and the remote and destination ref that would receive the push. Prove that the selected remote has exactly one push URL identifying the review source repository, the destination ref is the review source branch, and the working revision is the provider head or includes it with only coherent local commits ahead. Reuse a matching task worktree, or use an isolated worktree from the verified source revision when the current checkout is dirty, on another branch, or unavailable. Check for newer source work or an active writer before editing. This skill does not authorize switching branches in the user's checkout.
+4. Ignore stale, resolved, outdated, or other-branch signals unless they still describe the active blocker. When the target or evidence is missing, try the exact provider or local source that can recover it. If it remains missing, finish the independent paths and name the missing evidence.
 
-Pick the first blocker in this order unless the user named a narrower focus: conflicts or update-required; failed required or merge-blocking checks, including merge queue and synthetic-merge runs; actionable unresolved comments (people or bots) and required tasks; missing/skipped/canceled/pending required gates; human, policy, or tooling blockers. Once a class is absent for the current SHA, skip it until a push, rerun, target update, or completed wait. Recheck comments after every wait.
+Pick the first actionable blocker in this order unless the user named a narrower focus: conflicts or update-required; failed required or merge-blocking checks, including merge queue and synthetic-merge runs; actionable unresolved comments (people or bots) and required tasks; missing/skipped/canceled/pending required gates. Track unresolved human, policy, and tooling dependencies while working the rest. Refresh only the evidence affected by a push, rerun, target update, or completed wait. Recheck comments when fresh activity may affect the next action.
 
 ## Playbooks
 
 ### Conflict or update required
 
 1. Use the exact remote target branch from the PR, else the resolved remote default. Never merge a local target branch.
-2. Do not start a merge with unrelated local changes; finish the intended blocker-fix batch first or ask how to split.
+2. Preserve unrelated changes. Finish the intended batch or perform the merge in an isolated worktree from the verified source revision.
 3. Fetch the remote target. Take the update strategy from repo docs, branch policy, or sibling practice. If it requires rebase, linear history, or force-push, stop unless authorized; otherwise merge.
 4. Resolve conflicts preserving branch intent and incoming changes; never pick a side wholesale. Read both sides' history (`git log --merge -p -- <file>`). Accept incoming removals of flags, dead code, or deprecated APIs this branch did not introduce, and adapt branch code.
 5. Search for remaining markers, run the most relevant check on the merge result, fix merge-caused failures, require `git ls-files -u` to be empty, then commit.
 
 ### Failed check
 
-1. Capture the failing source before editing: gate, URL/UUID, SHA, command, step, exit code, diagnostic, and key log lines. If logs are inaccessible, refresh auth once, retry once, then report `tooling-blocked`.
+1. Capture the failing source before editing: gate, URL/UUID, SHA, command, step, exit code, diagnostic, and key log lines. If logs are inaccessible, recover the exact credential and retry once. Try a supported equivalent provider view or reproduce the failing step locally. If the cause remains unknown, retain that blocker and work other actionable items.
 2. Timeouts, worker loss, outages, rate limits, or known nondeterminism without branch-caused evidence are infrastructure: one safe rerun or bounded wait, no code edits.
 3. Reproduce with the closest local command when feasible; otherwise work from CI evidence and state the gap.
 4. Fix the root cause. No suppressions, baselines, skipped/weakened tests, sleeps, broad catches, silent fallbacks, fake success exits, or retry wrappers that hide deterministic defects.
@@ -122,13 +122,13 @@ Identify the gate, SHA, state, and whether it is required. Rerun a missing, skip
 
 ### Human, policy, or tooling blocker
 
-Report the exact blocker and the action required. For a missing approval, include a ready-to-send review request written with `write-review-request`. Do not churn code to clear it.
+Verify that the named action is actually required, then request it through the authorized route. For a missing approval without permission to contact the reviewer, draft the exact request using `write-review-request`. Continue work that the approval does not gate.
 
 ## Publish and refresh
 
-1. With no diff and no merge commit or provider-state change, do not commit or push. Stage only blocker-fix or target-update changes; ask how to split if unrelated work is mixed in.
+1. Commit and push only when the intended source changes. Stage the blocker-fix or target-update changes and isolate them from unrelated work. Ask only when their scope cannot be separated safely.
 2. Commit with a grounded Conventional Commit subject; the default merge message is fine for a target merge.
-3. Push with `git push <selected-remote> HEAD:<review-source-branch>`, adding `-u` only when no upstream exists. If the pushed fixes change what the PR does, regenerate its title and description with `branch-description` and replace them on the PR, carrying forward active holds.
+3. Push with `git push <selected-remote> HEAD:<review-source-branch>`. Set upstream only for the matching named local branch when needed. If the pushed fixes change what the PR does, regenerate its title and description with `branch-description` and update the PR within the existing authorization, carrying forward active holds.
 4. After a push, update, rerun, or wait, refresh one bounded snapshot for the latest SHAs across every previously observed surface. Close proven complete native tasks when authorized, then refresh the affected gates. Never collapse `waiting`, red non-required CI, or unknown data into "no local-fixable blockers" without naming the remaining state.
 
 Each loop must follow a fix, target update, rerun, bounded wait, narrowed hypothesis, or new evidence; never blindly refetch, rerun, repush, or restart merge queues.

@@ -7,9 +7,9 @@ description: Merge the latest origin default branch into the current branch. Use
 
 Reuse proof only when it is visible, same-scope, after the last relevant edit, and not invalidated by touched files, config, dependencies, fixtures, generated output, runtime state, or environment. Otherwise run the narrowest check that proves the claim, artifact, or behavior; broaden only when risk or policy requires it. Final reports must separate reused proof, new commands, and checks not run.
 
-Fetch the latest default branch from `origin` and merge that remote-tracking branch into the current branch. If the user did not explicitly request syncing, ask before any git write.
+Fetch the latest default branch from `origin` and merge that remote-tracking branch into the current branch. Proceed when a sync is requested or required by an authorized parent task. Follow the repository's checkout and integration rules.
 
-Stop if the working tree is dirty or the current branch is the default branch. Do not stash, discard, or guess.
+Preserve local edits and follow the repository's worktree policy. Use the matching task worktree or prepare the integration in isolation when needed. When syncing the default branch itself is authorized, fast-forward it only. Ask only if completing the update would require moving or overwriting unrelated work.
 
 Determine the remote default ref from `origin`, not from the local default branch. Keep the resolved value as a full remote-tracking ref such as `origin/main`:
 - Prefer `origin/HEAD`, refreshing it with `git remote set-head origin --auto` when it is missing or stale.
@@ -18,7 +18,7 @@ Determine the remote default ref from `origin`, not from the local default branc
 
 Run `git fetch origin` before merging so the resolved ref reflects the remote.
 
-Run `git merge --no-commit <remote-default-ref>` and inspect status. A fast-forward may complete immediately because `--no-commit` cannot pause it; otherwise keep `MERGE_HEAD` active until integration checks and fixes are complete.
+For a feature branch use `git merge --no-commit <remote-default-ref>` and inspect status. For the authorized default-branch update use `git merge --ff-only <remote-default-ref>`. A fast-forward may complete immediately because `--no-commit` cannot pause it; otherwise keep `MERGE_HEAD` active until integration checks and fixes are complete.
 
 If there are conflicts, resolve them inline using the same standard as `resolve-conflict`:
 - Preserve current branch intent while incorporating incoming `<remote-default-ref>` changes.

@@ -40,10 +40,9 @@ material questions, and show cost before substantial work.
 4. **Design.** Load `references/blueprints.md` and `references/page-archetypes.md`.
    Present the tree, node jobs, companions, type counts, body modes/sources,
    instructions, exclusions, and a representative vertical slice.
-5. **Approve.** A precise request that already authorizes the displayed scope
-   may proceed. Otherwise require create/refine/cancel confirmation. Always
-   confirm a large, ambiguous, private, or synthetic build. Approval bounds the
-   build; it does not authorize archive, delete, overwrite, or public links.
+5. **Approve.** Proceed when the request already authorizes the target, bounded
+   build, and access. Ask only about unresolved scope, source use, or visibility.
+   Keep archive, delete, overwrite, and public links outside creation authority.
 6. **Create in stages.** Load `references/twg-confluence-space.md`. Ledger the
    build; set/read instructions when supported; verify one branch and one of
    every selected type. Expand only families matching the approved semantics.

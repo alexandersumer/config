@@ -15,7 +15,7 @@ For each conflicted file, read both sides' intent before editing: `git log --mer
 
 Treat only files that Git reports as unmerged as textual conflicts. Marker text in unrelated fixtures or docs is not a conflict. Edit a non-unmerged file only when targeted proof shows that a merge-caused semantic integration failure requires it. After editing, search the unmerged files for `<<<<<<<`, `=======`, and `>>>>>>>`; marker search is an additional content check, not proof that Git's index is resolved. Stage each intentional resolution or proven integration fix, then require `git ls-files -u` to be empty. Reuse proof when valid; otherwise run the build or the most relevant check if practical.
 
-Leave the resolution staged and do not commit or continue unless the user asked to finish the operation. In that case, complete it with `git commit --no-edit`, `git rebase --continue`, or `git cherry-pick --continue`, and resolve each later rebase stop the same way. Do not report resolution while conflict markers, unmerged index entries, or known merge-caused failures remain.
+When the request is limited to preparing a resolution, leave it staged. When the surrounding task requires completing the operation and authorizes it, finish with `git commit --no-edit`, `git rebase --continue`, or `git cherry-pick --continue`, and resolve each later rebase stop the same way. Do not report resolution while conflict markers, unmerged index entries, or known merge-caused failures remain.
 
 Final:
 - Resolved: `<files>`

@@ -21,6 +21,6 @@ When planning verification, allow reused proof only when it is visible, same-sco
 
 Use repo vocabulary. Do not invent owners, dates, milestones, external references, fake trade-offs, generic risks, or empty sections. If a section would say nothing useful, omit it.
 
-If scope, required behavior, acceptance, or a material design decision remains unclear after reading, ask one batched question and stop.
+Use a stated reversible assumption for routine decisions. If a missing answer would materially change the plan, ask one focused question and develop the grounded portions while waiting. Keep dependent decisions open until the answer arrives.
 
-Final: say only what was written and where.
+For a plan-only request, report what was written and where. Continue into implementation when the user already authorized it.

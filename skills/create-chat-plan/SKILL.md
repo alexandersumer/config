@@ -7,7 +7,7 @@ Use `$ARGUMENTS`, else infer the planning target from the conversation, active d
 
 First read enough context to avoid generic planning: relevant README/CONTRIBUTING/AGENTS instructions, nearby docs, entry points, interfaces, representative callers, tests, existing plans, and current diffs when they matter. Keep this bounded; the goal is a high-confidence lightweight plan, not a durable design artifact.
 
-If the target, success criteria, or constraints are unclear after context reading, ask one concise batched question and stop. Otherwise, state the assumptions you are making and proceed. Prefer reversible assumptions for routine details; do not ask questions that local code or docs can answer.
+Use code and docs to resolve routine choices, or proceed under a stated reversible assumption. Ask only when an unresolved choice would materially change the plan. Develop the grounded portions while waiting and flag which steps depend on the answer.
 
 Define acceptance before implementation to avoid biased verification. Acceptance criteria must describe externally observable behavior, compatibility boundaries, and important edge cases before any implementation steps. The verification plan must name the narrowest checks that prove those criteria, the regression signal that would fail without the change when applicable, and any broader checks justified by blast radius. If no good automated seam exists, name the gap and the manual proof required.
 

@@ -28,7 +28,7 @@ Non-default branches are normal publish sources. Never end with "PR not created"
 10. Push the source branch to `origin`, setting upstream if needed, then always create or report a ready-for-review PR to the resolved destination using the PR flow below.
 11. After the PR exists, run `clear-merge-blockers` on it. Its one loop fixes red CI and addresses unresolved review comments, including ones that arrive while CI runs, until CI is green on the latest SHA and nothing actionable remains, or an exact blocker remains. Do not rely on the host to watch CI or comments; it may not track the provider.
 
-Do not run tests or builds before publishing unless explicitly asked.
+Run repository-required checks and any targeted checks needed to publish a coherent change. Reuse valid evidence.
 
 ## Merge holds
 
@@ -53,7 +53,7 @@ Use a harness-provided PR facility only when it supports the detected provider, 
 2. Supply the frozen title and body plus the exact diff fingerprint returned by the inspection step.
 3. Create or idempotently ensure the PR with explicit source and destination branches. Add any explicitly requested reviewers without replacing automatic Bitbucket assignments. Verify the resulting reviewers on newly created Bitbucket PRs.
 4. If the tool reports an existing matching PR, reuse it and continue with its checks and review activity.
-5. If it reports stale or wrong-repo metadata, regenerate metadata for the shell-reported root and retry once; then stop with the exact blocker.
+5. If it reports stale or wrong-repo metadata, regenerate metadata for the shell-reported root and retry once. If the managed facility still fails, use the provider-native flow below. Read back the exact source and destination before attempting another create.
 
 ### Bitbucket PR flow
 
@@ -93,7 +93,7 @@ Use only when the push URL is a GitHub repository and `gh` is available. Resolve
    gh pr create --repo <owner/repo> --title "<subject>" --body-file <description-file> --base <destination-branch> --head <branch>
    ```
 
-3. If `gh` is unavailable, report that blocker. If creation fails, query once for an existing PR; report it if found, otherwise the original failure. A failed lookup is not an empty result.
+3. If `gh` is unavailable, use an authorized GitHub client with equivalent source, destination, metadata, and duplicate checks. If creation fails, look up the exact source and destination. Reuse a matching PR. Retry only after a successful lookup confirms absence and the cause has been addressed. A failed lookup is not an empty result.
 
 ## Final response
 

@@ -94,13 +94,14 @@ maintainer, recommend fewer hubs plus templates.
 
 ## Approval boundary
 
-An exact create request may proceed; otherwise ask **Create**, **Refine**, or
-**Cancel**. Always reconfirm large/open scope, private or real company/customer
-data, potentially misleading synthetic content, body copying, or unresolved choices.
+Proceed with an exact create request when it covers the target, bounded build,
+source use, and visibility. Ask for the unresolved decision when any of those
+would materially change the result, including the handling of private data or
+synthetic examples.
 
-Approval covers only the displayed contract. Out-of-scope additions, destructive
-changes, and public links need new authority. Pause after the declared slice for
-large or uncertain builds.
+Out-of-scope additions, destructive changes, and public links need separate
+authority. In a large build, verify the declared slice before expanding. Pause
+only the affected expansion when it deviates from the authorized contract.
 
 ## Draft instructions before the first content branch
 

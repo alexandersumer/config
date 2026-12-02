@@ -221,7 +221,8 @@ fn test_mutating_skill_write_boundaries() -> Result<()> {
             "clear-merge-blockers",
             &[
                 "exactly one push URL identifying the review source repository",
-                "does not authorize switching branches",
+                "does not authorize switching branches in the user's checkout",
+                "isolated worktree from the verified source revision",
                 "include every identified latest alternate SHA",
                 "relevant_shas_complete: true",
             ],
@@ -288,8 +289,23 @@ fn test_delivery_skills_keep_working_until_done() -> Result<()> {
             "execute-plan",
             &["Defer a requirement only when the user descoped it or a concrete blocker prevents it"],
         ),
+        (
+            "git-publish-to-origin",
+            &[
+                "direct-publish workflow takes precedence",
+                "read the exact remote ref before retrying",
+                "watch that SHA to a terminal result",
+            ],
+        ),
         ("fix-failures", &["wait for it inside the turn"]),
-        ("clear-merge-blockers", &["Ending the turn is not a wait"]),
+        (
+            "clear-merge-blockers",
+            &[
+                "Ending the turn is not a wait",
+                "while independent fixes, gate checks, or authorized task closures can proceed",
+                "apply its same SHA, completeness, and terminal-state checks directly to fresh provider evidence",
+            ],
+        ),
     ];
 
     for (skill_name, expected_fragments) in contracts {
@@ -339,7 +355,8 @@ fn test_deep_review_skills_require_portable_managed_reviewer_contract() -> Resul
             "smaller evidence packet and a new fresh context",
             "Run multiple retries concurrently when safely supported; otherwise run them separately.",
             "Do not rerun valid roles.",
-            "If any retried role is still invalid, stop with `Review inconclusive`.",
+            "If any retried role is still invalid, validate the usable results",
+            "Review inconclusive",
             "Reviewer output is candidate evidence, not authority",
         ] {
             if !text.contains(expected) {

@@ -88,7 +88,7 @@ Verify mutation contracts first; describe them with the planned commands.
 - Discover available transitions instead of guessing a transition name or ID.
   - Run `twg jira workitem transition --id <KEY> --site <SITE> -o json` without `--transition-id` to discover available transitions and their required screen fields.
   - Select one and use its `requirements` to gather field values before calling with `--transition-id`.
-  - Treat required fields as user-decision inputs. If the user did not supply a required value, do not infer or choose an allowed value; ask the user before transitioning. This includes Resolution: a request to cancel does not imply `Won't Do`, `Declined`, `Duplicate`, or another Resolution.
+  - Carry forward supplied values and use workflow defaults when they clearly match the authorized action. Ask only when a required value would make a material decision the user has not made. For example, if canceling offers competing Resolution meanings, do not choose among them without evidence of intent. Continue any independent updates.
   - This discovery call is read-only and does not transition the workitem.
 - Keep global Jira field administration separate from workitem field values.
 - Use typed workitem artifact links to add Jira remote links to PRs, repos,
