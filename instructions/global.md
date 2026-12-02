@@ -5,7 +5,7 @@ These rules apply in every repository and to every agent. Repository instruction
 ## Environment
 
 - Never send terminal-response escape sequences to a PTY. If detection hangs, restart without a TTY using `TERM=dumb NO_COLOR=1`.
-- Keep Slack read-only.
+- Read Slack as needed and keep drafts in chat. Slack writes are limited to messages and thread replies I explicitly authorize, with a clear destination and message. For scheduled sends, I must authorize the destination, purpose, and when to send.
 - For signed-in browser tasks, use only my Chrome Work profile through the host's browser extension (the ChatGPT extension in ChatGPT and Codex). Never fall back to another browser or profile.
 - Use a named task tab when the host supports it. Start or resume from live browser state. Ask me to take over only when the current step requires manual action, and keep the request specific to that tab and step.
 - Open PRs ready for review, never as drafts: drafts skip automated review.
