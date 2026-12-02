@@ -88,6 +88,8 @@ fn starting_a_merge_run_delivers_current_policy_to_its_worker() {
         );
         assert!(policy.contains("Retain provider-valid approvals"));
         assert!(policy.contains("explicit merge hold"));
+        assert!(policy.contains("a concrete prerequisite to merging"));
+        assert!(policy.contains("inspect resolved tasks too"));
         assert!(policy.contains("leave queued merges and running checks due"));
         assert!(policy.contains("list --owner merge-bitbucket --capability pr-task --due"));
         assert!(policy.contains("recheck mergeability in the same pass"));

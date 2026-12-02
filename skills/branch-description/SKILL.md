@@ -74,7 +74,7 @@ Use this shape. Only the opening paragraph is required; include each labeled sec
 - **Why:** include it unless the opening already makes the reason obvious. Describe what is wrong without the change, in present tense, and why this approach fixes it. Summarize linked discussions instead of relying on the link.
 - **Changes:** only for two or more notable changes. One-sentence flat bullets, described as behavior. No file inventories; name a file or identifier only when the reviewer must find it.
 - **Evidence:** only proof you observed: a measured before/after, a reproduction, or the test that fails without the change. One or two sentences, optionally one small before/after table. Never list commands run or test counts; say CI passed only when you saw it pass.
-- **Merge hold:** only while a merge dependency, prerequisite, or manual decision applies. Give each hold its own condition and release authority. Carry active holds forward from the current PR and its tasks. Remove one only with authority and fresh proof of its release condition.
+- **Merge hold:** only for an explicit manual hold or a concrete prerequisite to merging, as defined in the shared factory guide. Give each hold its own condition and release authority. Carry active holds forward from the current PR and its tasks. Remove one only with authority and fresh proof of its release condition.
 - **Rollout:** only for gated, risky, migrating, or hard-to-reverse changes. If a risky change has no control, write "No flag; revert to roll back."
 - **Review:** only when a decision needs the reviewer, named specifically, such as "Is 30s the right timeout for slow uploads?"
 - **Follow-up:** only for deferred work a reviewer would otherwise ask about.
