@@ -61,7 +61,7 @@ pub(crate) struct Args {
     /// Remote whose current heads and tags must contain every commit being removed in strict mode
     #[arg(long, default_value="origin", value_parser=super::git_name)]
     remote: String,
-    /// Deadline per inspection or removal (1-86400 seconds); cleanup never retries
+    /// Deadline for inspecting, removing, and verifying each worktree (1-86400 seconds)
     #[arg(long, default_value_t=300, value_parser=clap::value_parser!(u32).range(1..=86_400), value_name="SECONDS")]
     timeout: u32,
     /// Concurrent worktrees (1-32); repositories remain exclusively locked
@@ -1394,14 +1394,63 @@ fn execute(
         remove.push(path.as_os_str());
         let removal = {
             let _timing = PhaseTimer::new(&timings.removal);
-            // Native removals may overlap. Git's worktree-list reader must not
-            // race another removal deleting the final .git/worktrees directory.
-            session
-                .coordinate(|| repository.registrations.try_read())
-                .and_then(|_guard| {
-                    let _activity = RemovalActivity::new(repository);
-                    session.call_with_lock(&candidate.primary, &remove, true)
-                })
+            // Keep ordinary native removals parallel. Verification takes the
+            // write lock so Git cannot list registrations during a removal.
+            let (result, overlapped) =
+                match session.coordinate(|| repository.registrations.try_read()) {
+                    Ok(_guard) => {
+                        let epoch = repository.mutation_epoch.load(Ordering::SeqCst);
+                        let existing = repository.active_removals.load(Ordering::SeqCst) > 0;
+                        let _activity = RemovalActivity::new(repository);
+                        let result = session.call_with_lock(&candidate.primary, &remove, true);
+                        let overlapped = existing
+                            || repository.active_removals.load(Ordering::SeqCst) > 1
+                            || repository.mutation_epoch.load(Ordering::SeqCst)
+                                != epoch.wrapping_add(1);
+                        (result, overlapped)
+                    }
+                    Err(error) => (Err(error), false),
+                };
+            match result {
+                Err(error) if overlapped => {
+                    let missing = error
+                        .split_once(" failed (exit 128): fatal: Invalid path '")
+                        .and_then(|(_, message)| {
+                            message.rsplit_once("': No such file or directory")
+                        })
+                        .map(|(path, _)| Path::new(path))
+                        .filter(|path| {
+                            path.parent() == Some(candidate.common.join("worktrees").as_path())
+                        });
+                    if let Some(missing) = missing {
+                        // Git enumerates siblings inside its remove command as well.
+                        // Reinspect and retry once with our other removals paused.
+                        let recheck = || {
+                            let _guard =
+                                session.coordinate(|| repository.registrations.try_write())?;
+                            if git::exists(missing)? {
+                                return Err("the missing registration is now present".into());
+                            }
+                            if !preserve_commits {
+                                session.publication(candidate, &immediate.head)?;
+                            }
+                            if session.inspect(candidate, discard, discard_ignored)? != immediate {
+                                return Err(
+                                    "worktree changed during removal; refusing to retry".into()
+                                );
+                            }
+                            let _activity = RemovalActivity::new(repository);
+                            session.call_with_lock(&candidate.primary, &remove, true)
+                        };
+                        recheck().map_err(|reason| {
+                            format!("{error}. Revalidation or removal failed: {reason}")
+                        })
+                    } else {
+                        Err(error)
+                    }
+                }
+                result => result,
+            }
         };
         let verification = session
             .coordinate(|| repository.registrations.try_write())

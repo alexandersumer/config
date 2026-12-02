@@ -246,6 +246,8 @@ mod tests {
                 ProgressDrawTarget::term_like(Box::new(term.clone())),
             );
             let mut progress = Progress::with_bar(143, bar);
+            // Inspect a complete frame without racing the background redraw.
+            progress.bar.disable_steady_tick();
             progress.update(42, 8).unwrap();
             progress.bar.force_draw();
             let screen = term.contents().replace('\n', "");
