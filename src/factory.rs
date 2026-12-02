@@ -166,7 +166,7 @@ const LANES: [(Lane, i64); 8] = [
     (Lane::MergeBitbucket, 600),
     (Lane::MergeGithub, 600),
     (Lane::Rollout, 1800),
-    (Lane::Cleanup, 6 * 3600),
+    (Lane::Cleanup, 2 * 3600),
     (Lane::Intake, 3600),
     (Lane::Robustness, 900),
 ];

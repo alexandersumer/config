@@ -232,7 +232,7 @@ fn watchdog_marks_lanes_overdue_after_two_scheduled_intervals() {
         ("merge-bitbucket", 10 * 60),
         ("merge-github", 10 * 60),
         ("review", 30 * 60),
-        ("cleanup", 6 * 60 * 60),
+        ("cleanup", 2 * 60 * 60),
     ] {
         let factory = Factory::new();
         let run = factory.start(key);
