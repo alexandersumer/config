@@ -227,28 +227,35 @@ fn a_completed_pr_task_stays_due_until_provider_readback() {
 }
 
 #[test]
-fn review_watchdog_uses_the_half_hour_schedule() {
-    let factory = Factory::new();
-    let run = factory.start("review");
-    factory.run(&[
-        "finish",
-        &run,
-        "complete",
-        "--scanned",
-        "0",
-        "--eligible",
-        "0",
-    ]);
-    let db = factory.db();
-    for (elapsed, expected) in [(45 * 60, "healthy"), (61 * 60, "overdue")] {
-        db.execute(
-            "UPDATE runs SET started=unixepoch()-?1,ended=unixepoch()-?1 WHERE id=?2",
-            rusqlite::params![elapsed, run],
-        )
-        .unwrap();
-        let report = factory.run(&["watchdog", "tick"]);
-        assert_eq!(lane(&report, "review")["state"], expected);
-        assert_eq!(lane(&report, "review")["cadence_seconds"], 1800);
+fn watchdog_marks_lanes_overdue_after_two_scheduled_intervals() {
+    for (key, cadence) in [
+        ("merge-bitbucket", 10 * 60),
+        ("merge-github", 10 * 60),
+        ("review", 30 * 60),
+        ("cleanup", 6 * 60 * 60),
+    ] {
+        let factory = Factory::new();
+        let run = factory.start(key);
+        factory.run(&[
+            "finish",
+            &run,
+            "complete",
+            "--scanned",
+            "0",
+            "--eligible",
+            "0",
+        ]);
+        let db = factory.db();
+        for (elapsed, expected) in [(2 * cadence - 60, "healthy"), (2 * cadence, "overdue")] {
+            db.execute(
+                "UPDATE runs SET started=unixepoch()-?1,ended=unixepoch()-?1 WHERE id=?2",
+                rusqlite::params![elapsed, run],
+            )
+            .unwrap();
+            let report = factory.run(&["watchdog", "tick"]);
+            assert_eq!(lane(&report, key)["cadence_seconds"], cadence, "{key}");
+            assert_eq!(lane(&report, key)["state"], expected, "{key}");
+        }
     }
 }
 
@@ -358,7 +365,7 @@ fn a_destination_change_reopens_conflict_repair_without_releasing_the_merge_hold
 
 #[test]
 fn intake_and_robustness_join_the_watchdog_when_they_start() {
-    for (key, cadence) in [("intake", 1800), ("robustness", 900)] {
+    for (key, cadence) in [("intake", 60 * 60), ("robustness", 900)] {
         let factory = Factory::new();
         let initial = factory.run(&["status"]);
         assert!(initial["lanes"]

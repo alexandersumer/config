@@ -163,11 +163,11 @@ enum Lane {
 const LANES: [(Lane, i64); 8] = [
     (Lane::Resume, 1800),
     (Lane::Review, 1800),
-    (Lane::MergeBitbucket, 900),
-    (Lane::MergeGithub, 900),
+    (Lane::MergeBitbucket, 600),
+    (Lane::MergeGithub, 600),
     (Lane::Rollout, 1800),
-    (Lane::Cleanup, 3600),
-    (Lane::Intake, 1800),
+    (Lane::Cleanup, 6 * 3600),
+    (Lane::Intake, 3600),
     (Lane::Robustness, 900),
 ];
 
