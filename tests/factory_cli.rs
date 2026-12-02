@@ -1,5 +1,5 @@
 //! Factory recovery and coverage through the public workctl entry point.
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1036,7 +1036,7 @@ fn unattended_intake_requires_policy_measurement_and_capacity() {
             "--criterion",
             "CI rejects the bad behavior",
             "--owner",
-            "builder",
+            "resume",
             "--next-action",
             "Reproduce the regression",
             "--capability",
@@ -1058,6 +1058,16 @@ fn unattended_intake_requires_policy_measurement_and_capacity() {
         "bad behavior fails before the fix and succeeds after it",
     ];
     assert_eq!(factory.run(&candidate("ci:one"))["decision"], "observe");
+    let saved_candidates = || {
+        factory.run(&[
+            "list",
+            "--owner",
+            "resume",
+            "--due",
+            "--admission-candidates",
+        ])
+    };
+    assert_eq!(saved_candidates()["items"], json!([]));
     factory.fail(
         &[
             "policy",
@@ -1094,13 +1104,63 @@ fn unattended_intake_requires_policy_measurement_and_capacity() {
     ]
     .concat();
     assert_eq!(factory.run(&second)["decision"], "at-capacity");
-    let mut completed = candidate("ci:one");
-    completed[0] = "put";
-    completed[17] = "verified";
-    assert_eq!(factory.run(&completed)["state"], "verified");
+    let mut waiting = candidate("ci:one");
+    waiting[0] = "put";
+    waiting[17] = "waiting";
+    assert_eq!(factory.run(&waiting)["state"], "waiting");
     assert_eq!(factory.run(&second)["decision"], "admitted");
-    let work = factory.run(&["list", "--repo", "atlassian/alta", "--state", "verified"]);
-    assert_eq!(work["items"][0]["baseline"], measurement[1]);
+    assert_eq!(factory.run(&first)["state"], "waiting");
+
+    let third = [
+        candidate("ci:three"),
+        measurement.to_vec(),
+        justification.to_vec(),
+    ]
+    .concat();
+    assert_eq!(factory.run(&third)["decision"], "at-capacity");
+    assert_eq!(saved_candidates()["items"], json!([]));
+    let mut other_repo = candidate("ci:ams");
+    other_repo[0] = "put";
+    other_repo[3] = "atlassian/agent-memory-service";
+    factory.run(&other_repo);
+    factory.run(&[
+        "policy",
+        "atlassian/agent-memory-service",
+        "enabled",
+        "--sources",
+        "ci",
+    ]);
+    assert_eq!(saved_candidates()["items"][0]["key"], "ci:ams");
+    factory.run(&[
+        "policy",
+        "atlassian/agent-memory-service",
+        "observe",
+        "--sources",
+        "ci",
+    ]);
+
+    let mut blocked = candidate("ci:two");
+    blocked[0] = "put";
+    blocked[17] = "blocked";
+    assert_eq!(factory.run(&blocked)["state"], "blocked");
+    let mut future = candidate("ci:future");
+    future[0] = "put";
+    future[15] = "4102444800";
+    factory.run(&future);
+    let mut other_source = candidate("jira:one");
+    other_source[5] = "jira";
+    assert_eq!(factory.run(&other_source)["decision"], "observe");
+    let available = saved_candidates();
+    assert_eq!(available["items"].as_array().unwrap().len(), 1);
+    assert_eq!(available["items"][0]["key"], "ci:three");
+    assert_eq!(available["items"][0]["baseline"], measurement[1]);
+
+    let mut stale = candidate("ci:three");
+    stale[0] = "put";
+    stale[17] = "canceled";
+    assert_eq!(factory.run(&stale)["state"], "canceled");
+    assert_eq!(factory.run(&third)["state"], "canceled");
+    assert_eq!(saved_candidates()["items"], json!([]));
 }
 
 #[test]

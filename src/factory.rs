@@ -66,6 +66,9 @@ enum Action {
         due: bool,
         #[arg(long)]
         conflicts: bool,
+        /// List due candidates from enabled sources with an open repository slot.
+        #[arg(long)]
+        admission_candidates: bool,
         #[arg(long, default_value_t = 50)]
         limit: u32,
         #[arg(long, default_value_t = 0)]
@@ -512,6 +515,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             state,
             due,
             conflicts,
+            admission_candidates,
             limit,
             offset,
         } => {
@@ -525,17 +529,24 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                 "SELECT key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,
                  baseline,signal,decision,impact,corroboration FROM work
                  WHERE (?1 IS NULL OR repo=?1) AND (?2 IS NULL OR state=?2)
-                 AND (NOT ?5 OR (due<=?6 AND state IN ('ready','active','waiting','blocked')))
+                 AND (NOT ?5 OR ?13 OR (due<=?6 AND state IN ('ready','active','waiting','blocked')))
                  AND (NOT ?7 OR key GLOB 'pr:*:conflict')
                  AND (?8 IS NULL OR owner=?8)
                  AND (?9 IS NULL OR capability=?9)
                  AND (?10 IS NULL OR substr(owner,1,length(?10))=?10)
                  AND (?11 IS NULL OR (substr(key,1,length(?11))=?11 AND repo=?12))
+                 AND (NOT ?13 OR (
+                     state='candidate' AND due<=?6
+                     AND EXISTS (SELECT 1 FROM policy p, json_each(p.sources) s
+                         WHERE p.repo=work.repo AND p.mode='enabled' AND s.value=work.source)
+                     AND NOT EXISTS (SELECT 1 FROM work queued WHERE queued.repo=work.repo
+                         AND queued.admitted=1 AND queued.state IN ('ready','active'))
+                 ))
                  ORDER BY CASE WHEN ?5 AND state IN ('waiting','blocked') THEN 1 ELSE 0 END,
                           CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
                  LIMIT ?3 OFFSET ?4",
             )?;
-            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability,owner_prefix,pr_prefix,pr_repo], |r| {
+            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability,owner_prefix,pr_prefix,pr_repo,admission_candidates], |r| {
                 Ok(json!({"key":r.get::<_,String>(0)?,"repo":r.get::<_,String>(1)?,
                     "source":r.get::<_,String>(2)?,"criterion":r.get::<_,String>(3)?,
                     "owner":r.get::<_,String>(4)?,"next_action":r.get::<_,String>(5)?,
@@ -849,7 +860,7 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
         let worth_doing = work.impact.is_some() && work.corroboration.is_some();
         let occupied: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM work WHERE repo=?1 AND admitted=1
-             AND state NOT IN ('verified','canceled'))",
+             AND state IN ('ready','active'))",
             [&work.repo],
             |r| r.get(0),
         )?;
@@ -869,7 +880,15 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
             state = "ready".into();
         }
     } else if work.source != Source::Explicit && !admitted && work.state != State::Candidate {
-        return Err("external work must be admitted under policy before it can be advanced".into());
+        let retiring_candidate = work.state == State::Canceled
+            && existing
+                .as_ref()
+                .is_some_and(|(_, _, state, _)| matches!(state.as_str(), "candidate" | "canceled"));
+        if !retiring_candidate {
+            return Err(
+                "external work must be admitted under policy before it can be advanced".into(),
+            );
+        }
     }
     tx.execute("INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,updated,baseline,signal,decision,impact,corroboration)
         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
