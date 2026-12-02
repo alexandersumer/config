@@ -32,6 +32,10 @@ Run the authorized provider write once. Record its exact effect with `resolve ap
 
 For Bitbucket PR writes, reuse a verified branch-settings baseline from the workspace's `.artifacts/software-factory/bitbucket-branch-safeguards.json` when available. Still recheck the exact PR, current source, and required gates before writing. Refresh contradictory or stale settings. The cached settings do not prove that approval itself is bound to the source head.
 
+## Review pull requests
+
+Review the current diff and provider discussion. When a project or investigation chat could settle a concrete question, use an existing link from the PR, work record, or user. If no link is handy, make one focused lookup using the exact PR or ticket. Read only the relevant turns and follow their evidence to the source. Carry forward requirements, reproductions, and findings that you can verify still apply to the current head. Give fresh review passes the verified facts and code they need and make your own review judgment. Keep reviewing from provider and repository evidence when supplemental context is unavailable. If prior evidence changes the outcome, link it in the existing review or work record so the next pass can find it.
+
 ## Drive PRs to merge
 
 List candidates cheaply and inspect each only far enough to take its next action. Check known at-risk queued PRs first. Merge or queue ready PRs as soon as their current head is verified, bottom-up for stacks. Scan coverage and due readbacks run alongside delivery. Give a PR waiting for CI, access, or a person a due check while independent work continues. Scheduled passes leave queued merges and running checks due for the next readback and finish once immediate work is done.
