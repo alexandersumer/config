@@ -41,6 +41,7 @@ The built-in `work` profile contains nine independent credential targets:
 | `checks` | `pollinator` | `prod`, no groups, MFA |
 | `config` | `mlp-config` | `prod`, no groups, no MFA requirement |
 | `metrics` | `phobos` | `prod`, no groups, no MFA requirement |
+| `switcheroo` | `flag-measurement-backend` | `prod`, no groups, no MFA requirement |
 | `services` | `risk` + `checks` + `config` + `metrics` | Exact descriptors above |
 | `work` (default) | `code` + `logs` + `services` + `micros` | Exact descriptors above |
 

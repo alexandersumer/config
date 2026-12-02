@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 #[derive(Args, Debug, Clone)]
 pub(crate) struct Options {
-    /// Named credential set: work, code, bitbucket, twg, twg-bitbucket, runtime, micros, logs, services, risk, checks, config, metrics
+    /// Named credential set: work, code, bitbucket, twg, twg-bitbucket, runtime, micros, logs, services, risk, checks, config, metrics, switcheroo
     #[arg(long, default_value = "work")]
     pub profile: String,
     /// Also require another profile; repeatable, overlapping targets checked once
@@ -261,11 +261,12 @@ pub(crate) fn targets(options: &Options) -> Result<Vec<Target>, String> {
             "checks" => vec![checks],
             "config" => vec![config],
             "metrics" => vec![metrics],
+            "switcheroo" => vec![slauth("flag-measurement-backend", false, &[])],
             "services" => services,
             "work" => code.into_iter().chain(logs).chain(services).chain([Target::TwgBitbucket {}, Target::Micros {}]).collect(),
             _ => {
                 return Err(
-                    "Unknown built-in auth profile; use work, code, bitbucket, twg, twg-bitbucket, runtime, micros, logs, services, risk, checks, config, metrics, or --config".into(),
+                    "Unknown built-in auth profile; use work, code, bitbucket, twg, twg-bitbucket, runtime, micros, logs, services, risk, checks, config, metrics, switcheroo, or --config".into(),
                 )
             }
         }

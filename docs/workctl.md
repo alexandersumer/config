@@ -93,6 +93,7 @@ workctl auth exec --profile code -- bb pr list
 | `checks` | Pollinator SLAuth, with MFA |
 | `config` | MLP Config SLAuth |
 | `metrics` | Phobos SLAuth for reliability/Tome reads |
+| `switcheroo` | Flag Measurement Backend SLAuth for Switcheroo reads |
 | `services` | `risk` + `checks` + `config` + `metrics` |
 
 All built-in SLAuth targets use `prod`. Splunk uses `splunk.paas-inf.net`, group

@@ -1263,6 +1263,7 @@ fn narrow_service_profiles_only_touch_the_selected_audience() {
         ("checks", "pollinator"),
         ("config", "mlp-config"),
         ("metrics", "phobos"),
+        ("switcheroo", "flag-measurement-backend"),
     ] {
         let f = Fixture::new(json!({"atlas_valid":false}));
         let r = f.run(&["--profile", profile], 0);

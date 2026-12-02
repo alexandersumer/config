@@ -68,6 +68,18 @@ A queue entry proves the request was accepted. Keep the terminal merge check due
 
 Start with pending rollout receipts and due criteria. Reconcile newer operator or provider changes using live readback. Adopt the stage the rollout already reached and keep only the remaining checks due. Record operator changes on the criterion. Use a write receipt for a write the factory actually prepared.
 
+Read a known Switcheroo change through the supported backend using its change ID from the existing gate link:
+
+```sh
+workctl auth preflight --profile runtime --check --non-interactive &&
+workctl auth exec --profile switcheroo --login-timeout 20 -- atlas slauth curl --cached \
+  -a flag-measurement-backend -- \
+  "https://flag-measurement-backend.prod.atl-paas.net/api/v2/statsig-change/$change_id" \
+  -H 'Accept: application/json' -fsS --max-time 15
+```
+
+The existing Kerberos ticket lets Atlas renew the no-MFA service token within the bounded preflight. Match the returned change key and inspect the lifecycle, release strategy, and rules for the exact scope before adopting a stage. Record only the relevant facts and the provider link. Use runtime evidence for the outcome on the serving revision.
+
 Take the next authorized step as soon as its own prerequisites are met. Reuse the approved plan for each stage it covers. Use an existing reliable signal or fixture to make the decision. Collect post-change evidence after the change. When a signal, access grant, or approval is missing, defer the action that needs it and advance independent stages and criteria. Give each wait a named owner and the first useful recheck. Report coverage separately from rollout completion.
 
 Use the canonical rollout resource and the existing authorization for the exact staging config, cohort, target value, and rollback. Record the live prior and target values, serving revision, approval, trigger, and observation deadline with `prepare rollout`. Read back the effective value. `resolve applied` keeps the receipt open in observation. The receipt stays visible in `pending` and becomes overdue at its observation deadline. When the signal meets the agreed observation requirement, use `resolve observed` with the evidence.
