@@ -32,7 +32,9 @@ Do not run tests or builds before publishing unless explicitly asked.
 
 ## Merge holds
 
-Open a ready PR expecting it to merge as soon as its normal gates clear. For a held Bitbucket PR, include the hold in the create request itself. After creation, use the Bitbucket PR task commands to find or create one unresolved task for each distinct hold. Read back the saved body and unresolved tasks before treating the hold as installed. Keep manual merge separate from a dependency. Record the predecessor link, whether it must be merged or serving in a named environment, and the actor authorized to resolve the task. A manual task remains open for that actor after other gates clear.
+Open a ready PR expecting it to merge as soon as its normal gates clear. For a held Bitbucket PR, include the hold in the create request itself. Find or create one unresolved task for each distinct hold. Put the predecessor link, required milestone (merged or serving in a named environment), and authorized closer in the task. Name the merge driver as closer for an observable dependency that it is authorized to release. A manual task names its own actor and stays open for them after other gates clear.
+
+Read back the saved body and exact native task IDs, then record and verify their due follow-through using the shared factory guide. If the ledger is temporarily unavailable, retain the exact task link, closure condition, actor, and next check in the handoff. The merge driver can adopt it from the PR.
 
 If ordering is correctness-critical, verify a provider-enforced gate that covers the interval from creation until the tasks are established. If the verified gate cannot cover that interval, publish the ready PR after its prerequisite clears. A description can direct the merge worker and does not stop other provider writers. When adding a hold to a queued PR, verify it leaves the provider queue. If the per-PR removal path is unavailable, immediately surface the PR, hold, and current queue state to its owner. Preserve the hold during description updates and do not resolve it as routine review feedback.
 

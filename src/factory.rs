@@ -54,6 +54,8 @@ enum Action {
         #[arg(long)]
         owner: Option<String>,
         #[arg(long)]
+        capability: Option<String>,
+        #[arg(long)]
         state: Option<State>,
         #[arg(long)]
         due: bool,
@@ -94,7 +96,7 @@ enum Action {
         action: Effect,
         #[arg(long)]
         expected: String,
-        /// Source commit freshly read immediately before a review or merge.
+        /// Source commit freshly read immediately before a review, task change, or merge.
         #[arg(long)]
         observed: Option<String>,
         #[arg(long)]
@@ -213,6 +215,7 @@ enum Effect {
     Dispatch,
     Push,
     Comment,
+    Task,
     Review,
     Merge,
     Rollout,
@@ -492,6 +495,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         Action::List {
             repo,
             owner,
+            capability,
             state,
             due,
             conflicts,
@@ -505,10 +509,11 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                  AND (NOT ?5 OR (due<=?6 AND state IN ('ready','active','waiting','blocked')))
                  AND (NOT ?7 OR key GLOB 'pr:*:conflict')
                  AND (?8 IS NULL OR owner=?8)
+                 AND (?9 IS NULL OR capability=?9)
                  ORDER BY CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
                  LIMIT ?3 OFFSET ?4",
             )?;
-            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner], |r| {
+            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability], |r| {
                 Ok(json!({"key":r.get::<_,String>(0)?,"repo":r.get::<_,String>(1)?,
                     "source":r.get::<_,String>(2)?,"criterion":r.get::<_,String>(3)?,
                     "owner":r.get::<_,String>(4)?,"next_action":r.get::<_,String>(5)?,
@@ -576,7 +581,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         } => {
             required(&expected, 500)?;
             required(&intent, 1000)?;
-            if matches!(action, Effect::Review | Effect::Merge)
+            if matches!(action, Effect::Review | Effect::Task | Effect::Merge)
                 && observed.as_deref() != Some(&expected)
             {
                 return Err("provider head differs from the reviewed head or was not read".into());
@@ -599,6 +604,9 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                 )
                 .optional()?
                 .ok_or("claim missing or expired")?;
+            if action == Effect::Task && !resource.starts_with("pr:bitbucket/") {
+                return Err("a native task action needs a Bitbucket PR claim".into());
+            }
             if rollout && !resource.starts_with("switcheroo:alta-service/stg-east/") {
                 return Err("operational write outside the scheduled ALTA staging scope".into());
             }

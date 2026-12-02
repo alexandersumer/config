@@ -13,7 +13,7 @@ Clear merge blockers for `$ARGUMENTS` or the current branch's review. Work the n
 
 A request to study, review, explain, or plan authorizes no writes, reruns, waits, or queue actions. A request to clear, fix, resolve, apply, publish, iterate, or keep going authorizes only: staging blocker fixes, coherent commits, fetching the exact remote target branch and merging it into the source branch when that is the repo-compatible update strategy, pushing to the configured upstream or `origin`, safe required-check reruns and bounded waits on current-sha gates when convention and permissions allow, and refreshing until `green` or an exact human/tooling blocker.
 
-Do not create branches, open reviews, merge PRs, force-push, reset, discard, stash, rebase a published branch, resolve threads, dismiss reviews, approve, post replies, or merge/restart a merge queue unless explicitly requested. Stop before any write on `main`, `master`, or the resolved remote default branch unless the user named it as the write target.
+Do not create branches, open reviews, merge PRs, force-push, reset, discard, stash, rebase a published branch, resolve review threads, dismiss reviews, approve, post replies, or merge/restart a merge queue unless explicitly requested. Stop before any write on `main`, `master`, or the resolved remote default branch unless the user named it as the write target.
 
 ## Claims and persistence
 
@@ -23,9 +23,9 @@ A clear/fix/iterate request ends only at provider-proven `green` or when a human
 
 A bounded wait is sized to the gate's expected remaining runtime, not a tight poll, and happens inside the turn: block on a watch command or a sleep-and-check loop, and hand it to a background job only on a host that resumes you by itself when the job exits. Ending the turn is not a wait. A gate with no provider progress well beyond its normal runtime is stuck: report `waiting` with gate, SHA, and elapsed time. New user input claiming CI changed is fresh evidence: end the wait, refresh the exact gate, and do not report from older data.
 
-## Explicit merge holds
+## Blocking native tasks and holds
 
-Read the current PR description and native tasks before classifying readiness. A dependency, release prerequisite, or manual merge instruction is an active gate until the named authority clears it on fresh, exact evidence. Keep these tasks open while doing independent fixes and CI work. A manual-merge task stays open for its named actor after all other gates clear.
+Read the current PR description and native tasks before classifying readiness. A request to clear blockers includes resolving a completed native task when repository rules and task ownership allow it. Verify the fix on the published head and read back the task's resolved state, even when the fix was already present. A dependency or release hold clears on the exact milestone and by its named authority. A manual hold stays open for its named actor. Use the shared factory guide to retain the due action for unresolved tasks while continuing independent fixes and CI work.
 
 ## Provider reconciliation
 
@@ -114,7 +114,7 @@ Fetch unresolved comments once per source SHA and classify each from evidence:
 - `YAGNI`: ceremony, options, abstraction, or polish this change does not need.
 - `already-addressed`: the effective diff or a later commit already satisfies it.
 
-Fix `correct` comments in the smallest coherent batch, grouped by root cause, with correctness, test, build, and API-contract problems first. Add or update a targeted test when a comment identifies a realistic regression that existing coverage misses. Ask one concise question for `unclear` ones. Leave the rest unless the user chooses otherwise: no appeasement changes, unrelated refactors, or style churn. Do not resolve threads, reply, or dismiss reviews unless asked.
+Fix `correct` comments in the smallest coherent batch, grouped by root cause, with correctness, test, build, and API-contract problems first. Add or update a targeted test when a comment identifies a realistic regression that existing coverage misses. Ask one concise question for `unclear` ones. For a native task classified `already-addressed`, take the authorized closure action above. Leave other findings unless the user chooses otherwise. Do not resolve review threads, reply, or dismiss reviews unless asked.
 
 ### Missing, skipped, canceled, or pending gate
 
@@ -128,8 +128,8 @@ Report the exact blocker and the action required. For a missing approval, includ
 
 1. With no diff and no merge commit or provider-state change, do not commit or push. Stage only blocker-fix or target-update changes; ask how to split if unrelated work is mixed in.
 2. Commit with a grounded Conventional Commit subject; the default merge message is fine for a target merge.
-3. Push with `git push <selected-remote> HEAD:<review-source-branch>`, adding `-u` only when no upstream exists. If the pushed fixes change what the PR does, regenerate its title and description with `branch-description` and replace them on the PR; this is the only PR metadata write this skill makes.
-4. After a push, update, rerun, or wait, refresh one bounded snapshot for the latest SHAs across every previously observed surface. Never collapse `waiting`, red non-required CI, or unknown data into "no local-fixable blockers" without naming the remaining state. Do not loop because the UI still shows a comment the pushed diff already addresses.
+3. Push with `git push <selected-remote> HEAD:<review-source-branch>`, adding `-u` only when no upstream exists. If the pushed fixes change what the PR does, regenerate its title and description with `branch-description` and replace them on the PR, carrying forward active holds.
+4. After a push, update, rerun, or wait, refresh one bounded snapshot for the latest SHAs across every previously observed surface. Close proven complete native tasks when authorized, then refresh the affected gates. Never collapse `waiting`, red non-required CI, or unknown data into "no local-fixable blockers" without naming the remaining state.
 
 Each loop must follow a fix, target update, rerun, bounded wait, narrowed hypothesis, or new evidence; never blindly refetch, rerun, repush, or restart merge queues.
 

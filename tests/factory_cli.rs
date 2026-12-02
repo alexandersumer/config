@@ -89,8 +89,90 @@ fn starting_a_merge_run_delivers_current_policy_to_its_worker() {
         assert!(policy.contains("Retain provider-valid approvals"));
         assert!(policy.contains("explicit merge hold"));
         assert!(policy.contains("leave queued merges and running checks due"));
+        assert!(policy.contains("list --owner merge-bitbucket --capability pr-task --due"));
+        assert!(policy.contains("recheck mergeability in the same pass"));
+        assert!(policy.contains("Only the named actor clears a manual hold"));
     }
     assert!(factory.run(&["begin", "resume"])["merge_policy"].is_null());
+}
+
+#[test]
+fn a_completed_pr_task_stays_due_until_provider_readback() {
+    let factory = Factory::new();
+    let pr = "pr:bitbucket/workspace/repository/12";
+    let task = format!("{pr}:task:34");
+    let merge = format!("{pr}:merge");
+    let record_task = |key, capability, state, evidence| {
+        factory.run(&[
+            "put",
+            key,
+            "--repo",
+            "workspace/repository",
+            "--source",
+            "explicit",
+            "--owner",
+            "merge-bitbucket",
+            "--capability",
+            capability,
+            "--state",
+            state,
+            "--due",
+            "1",
+            "--criterion",
+            "Published head passes the task's check",
+            "--next-action",
+            "Resolve task 34 after proof",
+            "--evidence",
+            evidence,
+        ])
+    };
+    record_task(&task, "pr-task", "waiting", "Provider task 34");
+    record_task(&merge, "merge", "waiting", "Provider PR 12");
+    let due = || {
+        factory.run(&[
+            "list",
+            "--owner",
+            "merge-bitbucket",
+            "--capability",
+            "pr-task",
+            "--due",
+        ])
+    };
+    assert_eq!(due()["items"].as_array().unwrap().len(), 1);
+    assert_eq!(due()["items"][0]["key"], task);
+
+    let claim = factory.claim(pr);
+    let prepare = |claim, observed| {
+        [
+            "prepare",
+            claim,
+            "task",
+            "--expected",
+            "verified-head",
+            "--observed",
+            observed,
+            "--intent",
+            "Resolve native task 34 after verifying the check",
+        ]
+    };
+    factory.fail(&prepare(&claim, "new-head"), "provider head differs");
+    let github = factory.claim("pr:github/owner/repository/12");
+    factory.fail(
+        &prepare(&github, "verified-head"),
+        "needs a Bitbucket PR claim",
+    );
+    let receipt = factory.run(&prepare(&claim, "verified-head"))["receipt"].to_string();
+    factory.fail(&["claim", pr, "next-worker"], "reconcile receipt");
+    assert_eq!(due()["items"][0]["key"], task);
+
+    let proof = "Provider task 34 is RESOLVED";
+    factory.run(&["resolve", &receipt, "applied", "--evidence", proof]);
+    record_task(&task, "pr-task", "verified", proof);
+    assert!(due()["items"].as_array().unwrap().is_empty());
+    assert_eq!(
+        factory.run(&["list", "--owner", "merge-bitbucket", "--due"])["items"][0]["key"],
+        merge
+    );
 }
 
 #[test]
