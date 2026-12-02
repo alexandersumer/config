@@ -54,6 +54,8 @@ enum Action {
         #[arg(long)]
         owner: Option<String>,
         #[arg(long)]
+        owner_prefix: Option<String>,
+        #[arg(long)]
         capability: Option<String>,
         #[arg(long)]
         state: Option<State>,
@@ -495,6 +497,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         Action::List {
             repo,
             owner,
+            owner_prefix,
             capability,
             state,
             due,
@@ -510,10 +513,11 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                  AND (NOT ?7 OR key GLOB 'pr:*:conflict')
                  AND (?8 IS NULL OR owner=?8)
                  AND (?9 IS NULL OR capability=?9)
+                 AND (?10 IS NULL OR substr(owner,1,length(?10))=?10)
                  ORDER BY CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
                  LIMIT ?3 OFFSET ?4",
             )?;
-            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability], |r| {
+            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability,owner_prefix], |r| {
                 Ok(json!({"key":r.get::<_,String>(0)?,"repo":r.get::<_,String>(1)?,
                     "source":r.get::<_,String>(2)?,"criterion":r.get::<_,String>(3)?,
                     "owner":r.get::<_,String>(4)?,"next_action":r.get::<_,String>(5)?,
@@ -610,26 +614,42 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             if rollout && !resource.starts_with("switcheroo:alta-service/stg-east/") {
                 return Err("operational write outside the scheduled ALTA staging scope".into());
             }
-            if let Some(key) = &work {
+            let handoff = if let Some(key) = &work {
                 required(key, 240)?;
-                let assigned = action == Effect::Dispatch
-                    && resource.starts_with("chat:")
-                    && tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM work WHERE key=?1 AND owner=?2
-                         AND state IN ('ready','active','waiting','blocked'))",
-                        params![key, resource],
-                        |row| row.get::<_, bool>(0),
-                    )?;
-                if !assigned {
-                    return Err(
-                        "dispatch work must be open and assigned to the claimed chat".into(),
-                    );
+                let assignment_error =
+                    "dispatch work must be open and assigned to the claimed chat";
+                if action != Effect::Dispatch || !resource.starts_with("chat:") {
+                    return Err(assignment_error.into());
                 }
-            }
+                let (repo, criterion, evidence): (String, String, String) = tx
+                    .query_row(
+                        "SELECT repo,criterion,evidence FROM work WHERE key=?1 AND owner=?2
+                         AND state IN ('ready','active','waiting','blocked')",
+                        params![key, resource],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()?
+                    .ok_or(assignment_error)?;
+                Some(format!(
+                    "Use my $drive-to-completion skill to continue the existing task.\n\n\
+                     Factory criterion: {key}\nRepository: {repo}\nOutcome to verify: {criterion}\n\
+                     Action for this turn: {intent}\nRecorded evidence: {evidence}\n\n\
+                     Confirm the action against my latest scope and fresh evidence, then take it in the existing worktree. \
+                     Continue independent authorized work and update this criterion with what advanced or the exact gate, owner, and next check.\n\n\
+                     For a full local integration environment or local timing benchmark, use the project's existing authorized hosted workflow and keep the original acceptance criteria. \
+                     If the check specifically requires this Mac, leave it due and continue independent work unless I explicitly requested the local run."
+                ))
+            } else {
+                None
+            };
             tx.execute("INSERT INTO receipts(resource,token,action,expected,intent,prior,target,approval,deadline,prepared,result)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending')",
                 params![resource,claim,name(action),expected,intent,before,work.or(after),approval,deadline,now])?;
-            Ok(json!({"receipt":tx.last_insert_rowid(),"resource":resource}))
+            let mut prepared = json!({"receipt":tx.last_insert_rowid(),"resource":resource});
+            if let Some(message) = handoff {
+                prepared["message"] = json!(message);
+            }
+            Ok(prepared)
         }
         Action::Pending { resource } => receipts(tx, resource.as_deref(), None, false, 200),
         Action::Receipts {

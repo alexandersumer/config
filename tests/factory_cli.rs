@@ -771,7 +771,17 @@ fn dispatch_receipt_links_the_assigned_work_and_both_turns() {
     ];
     factory.fail(&prepare, "assigned to the claimed chat");
     prepare[6] = key;
-    let receipt = factory.run(&prepare)["receipt"].to_string();
+    let handoff = factory.run(&prepare);
+    let message = handoff["message"]
+        .as_str()
+        .expect("scoped dispatch message");
+    assert!(message.contains("$drive-to-completion"));
+    assert!(message.contains("Factory criterion: project:publish"));
+    assert!(message.contains("Repository: workspace/repository"));
+    assert!(message.contains("Outcome to verify: Publish the verified change"));
+    assert!(message.contains("Action for this turn: Resume the exact next action"));
+    assert!(message.contains("Recorded evidence: Targeted tests passed"));
+    let receipt = handoff["receipt"].to_string();
     let args = [
         "resolve",
         &receipt,
@@ -797,9 +807,11 @@ fn dispatch_receipt_links_the_assigned_work_and_both_turns() {
     assert_eq!(dispatch["expected"], "previous-turn");
     assert_eq!(dispatch["prior"], "delivery-turn");
     assert_eq!(dispatch["target"], key);
-    let due = factory.run(&["list", "--owner", chat, "--due"]);
+    let due = factory.run(&["list", "--owner-prefix", "chat:", "--due"]);
     assert_eq!(due["items"][0]["key"], key);
     assert_eq!(due["items"][0]["state"], "active");
+    let other = factory.run(&["list", "--owner-prefix", "resume", "--due"]);
+    assert!(other["items"].as_array().unwrap().is_empty());
 }
 
 #[test]
