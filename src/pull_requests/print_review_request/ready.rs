@@ -1,11 +1,9 @@
 //! Select approval requests from the same Bitbucket checks the merge driver uses.
 
 use super::{append_pull_request, authored, Batch, Client, Details, Reference, API};
-use crate::auth::process;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::process::Command;
 
 #[derive(Deserialize, PartialEq)]
 struct Snapshot {
@@ -61,17 +59,6 @@ enum Approval {
     DefaultReviewer,
 }
 
-enum Unverified {
-    Read(String),
-    RateLimited,
-}
-
-impl From<String> for Unverified {
-    fn from(error: String) -> Self {
-        Self::Read(error)
-    }
-}
-
 fn snapshot(client: &Client, reference: &Reference) -> Result<Snapshot, String> {
     let Reference { repository, id } = reference;
     let snapshot: Snapshot = client.request(&format!(
@@ -86,35 +73,18 @@ fn snapshot(client: &Client, reference: &Reference) -> Result<Snapshot, String> 
     Ok(snapshot)
 }
 
-fn merge_checks(client: &Client, reference: &Reference) -> Result<Vec<Check>, Unverified> {
-    let mut command = Command::new("twg");
-    command
-        .args(["bb", "prs", "mergeability"])
-        .arg(reference.id.to_string())
-        .args([
-            "--repo",
-            &reference.repository,
-            "--mode",
-            "user",
-            "-o",
-            "json",
-            "--output-summary",
-            "none",
-        ])
-        .env("TWG_AGENT_DEFAULTS", "0");
-    let output = process::capture(&client.session, "Bitbucket merge checks", command, 30, None)?;
-    if output.code != 0 {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("429 Too Many Requests") || stderr.contains("HTTP status: 429") {
-            return Err(Unverified::RateLimited);
-        }
-        return Err(Unverified::Read(format!(
-            "TWG could not read Bitbucket merge checks (exit {})",
-            output.code
-        )));
-    }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|_| Unverified::Read("TWG returned invalid Bitbucket merge checks".into()))
+fn merge_checks(client: &Client, reference: &Reference) -> Result<Vec<Check>, String> {
+    let Reference { repository, id } = reference;
+    let mut checks = Vec::new();
+    client.any_page(
+        &format!("{API}/repositories/{repository}/pullrequests/{id}/mergeability/checks"),
+        "pagelen=100",
+        |check: Check| {
+            checks.push(check);
+            Ok(false)
+        },
+    )?;
+    Ok(checks)
 }
 
 fn missing_approval(checks: &[Check]) -> Option<Approval> {
@@ -174,7 +144,7 @@ fn eligible_title(
     client: &Client,
     reference: &Reference,
     defaults: &mut BTreeMap<String, BTreeSet<String>>,
-) -> Result<Option<String>, Unverified> {
+) -> Result<Option<String>, String> {
     let before = snapshot(client, reference)?;
     if before.details.state != "OPEN"
         || before.details.draft
@@ -189,7 +159,7 @@ fn eligible_title(
         return Ok(None);
     }
     if !before.reviewers.iter().any(|user| user != &before.author) {
-        return Err("no reviewer is assigned".to_owned().into());
+        return Err("no reviewer is assigned".into());
     }
     let Some(approval) = missing_approval(&merge_checks(client, reference)?) else {
         return Ok(None);
@@ -213,14 +183,12 @@ fn eligible_title(
             .iter()
             .any(|user| user != &before.author && defaults[repository].contains(&user.uuid))
         {
-            return Err("no effective default reviewer is assigned"
-                .to_owned()
-                .into());
+            return Err("no effective default reviewer is assigned".into());
         }
     }
     let after = snapshot(client, reference)?;
     if before != after {
-        return Err("PR changed while checking readiness".to_owned().into());
+        return Err("PR changed while checking readiness".into());
     }
     Ok(Some(after.details.title))
 }
@@ -236,24 +204,14 @@ pub(super) fn batch(client: &Client, mut references: Vec<Reference>) -> Result<B
     let mut warnings = Vec::new();
     let mut seen = BTreeSet::new();
     let mut defaults = BTreeMap::new();
-    let mut rate_limited = false;
     for reference in references {
         if !seen.insert(reference.clone()) {
             continue;
         }
-        let result = if rate_limited {
-            Err(Unverified::RateLimited)
-        } else {
-            eligible_title(client, &reference, &mut defaults)
-        };
-        let error = match result {
+        let error = match eligible_title(client, &reference, &mut defaults) {
             Ok(Some(title)) => append_pull_request(&mut message, &reference, &title).err(),
             Ok(None) => None,
-            Err(Unverified::Read(error)) => Some(error),
-            Err(Unverified::RateLimited) => {
-                rate_limited = true;
-                Some("Bitbucket merge checks were rate limited".into())
-            }
+            Err(error) => Some(error),
         };
         if let Some(error) = error {
             warnings.push(format!(

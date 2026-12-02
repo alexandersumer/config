@@ -179,6 +179,24 @@ class Api(http.server.BaseHTTPRequestHandler):
                 ]})
             if path == "/2.0/repositories/team/one/effective-default-reviewers":
                 return self.respond(200, {"values": [{"user": other}]})
+            merge_checks = re.fullmatch(base + r"team/one/pullrequests/(\d+)/mergeability/checks", path)
+            if merge_checks:
+                pr = int(merge_checks[1])
+                if pr == 7:
+                    return self.respond(429, {}, 300)
+                if pr in {3, 4, 8, 10, 11}:
+                    return self.respond(409, {})
+                approval = dict(type="standard_merge_check", status="PASSED" if pr == 2 else "FAILED",
+                                required=True, blocking=pr != 2,
+                                check={"kind": "minimum_default_reviewer_approvals"})
+                build = (dict(type="standard_merge_check", status="FAILED", required=True, blocking=True,
+                              check={"kind": "failed_builds"}) if pr == 5 else
+                         dict(type="standard_merge_check", status="PASSED", required=True, blocking=False,
+                              check={"kind": "minimum_successful_builds"}, observed={"successful_build_count": 2}))
+                return self.respond(200, {"values": [
+                    approval, build, dict(type="git_mergeability_check", status="PASSED", required=True, blocking=False),
+                    dict(type="custom_on_merge_check", status="PENDING", required=True, blocking=False),
+                ]})
             match = re.fullmatch(base + r"team/one/pullrequests/(\d+)", path)
             if match:
                 pr = int(match[1])

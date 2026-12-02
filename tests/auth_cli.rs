@@ -2625,26 +2625,8 @@ fn ready_review_batch_continues_with_verified_candidates_and_reports_gaps() {
     let fixture = Fixture::new(json!({"bb_valid":true}));
     let twg = fixture.root.path().join("bin/twg");
     fs::remove_file(&twg).unwrap();
-    fs::write(
-        &twg,
-        r#"#!/bin/sh
-[ "$1 $2 $3 $5 $6" = "bb prs mergeability --repo team/one" ] || exit 99
-case "$4" in
-  3|4|10|11|8) exit 99 ;;
-  7) echo "HTTP status: 429" >&2; exit 1 ;;
-esac
-case "$4" in
-  2) approval='{"type":"standard_merge_check","status":"PASSED","required":true,"blocking":false}' ;;
-  *) approval='{"type":"standard_merge_check","status":"FAILED","required":true,"blocking":true,"check":{"kind":"minimum_default_reviewer_approvals"}}' ;;
-esac
-case "$4" in
-  5) build='{"type":"standard_merge_check","status":"FAILED","required":true,"blocking":true,"check":{"kind":"failed_builds"}}' ;;
-  *) build='{"type":"standard_merge_check","status":"PASSED","required":true,"blocking":false,"check":{"kind":"minimum_successful_builds"},"observed":{"successful_build_count":2}}' ;;
-esac
-printf '[%s,%s,{"type":"git_mergeability_check","status":"PASSED","required":true,"blocking":false},{"type":"custom_on_merge_check","status":"PENDING","required":true,"blocking":false}]\n' "$approval" "$build"
-"#,
-    )
-    .unwrap();
+    // TWG's separate token can fail while native Bitbucket OAuth works.
+    fs::write(&twg, "#!/bin/sh\nexit 77\n").unwrap();
     fs::set_permissions(&twg, fs::Permissions::from_mode(0o755)).unwrap();
     let command = &["pull-request", "print-review-request", "--json"];
     let empty = api
@@ -2708,8 +2690,8 @@ printf '[%s,%s,{"type":"git_mergeability_check","status":"PASSED","required":tru
             "team/one#6: PR changed while checking readiness",
             "team/one#11: no reviewer is assigned",
             "team/one#12: no effective default reviewer is assigned",
-            "team/one#7: Bitbucket merge checks were rate limited",
-            "team/one#8: Bitbucket merge checks were rate limited",
+            "team/one#7: Bitbucket rate limit requested a 5m 0s cooldown beyond the remaining wait budget",
+            "team/one#8: Bitbucket rate limit requested a 5m 0s cooldown beyond the remaining wait budget",
         ])
     );
     let requests = api.requests();

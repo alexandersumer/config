@@ -144,8 +144,8 @@ workctl pull-request print-review-request --ready
 workctl pull-request print-review-request --ready 'workspace/repo#123'
 ```
 
-This mode uses the installed TWG CLI to read the same Bitbucket merge checks
-as the merge worker. It includes your current, open PRs with assigned review
+This mode reads Bitbucket merge checks using your existing `bb` OAuth session.
+It includes your current, open PRs with assigned review
 routing, a passing required build check, and standard approval as the only
 actionable gate. When Bitbucket requires a default reviewer, at least one
 effective default reviewer must be assigned. Drafts, queued PRs, explicit
