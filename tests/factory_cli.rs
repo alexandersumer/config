@@ -542,6 +542,7 @@ fn competing_writes_and_a_lost_response_reconcile_before_retry() {
         "Merge the reviewed head",
     ])["receipt"]
         .to_string();
+    let idle_claim = factory.claim("chat:local/expired");
     // A provider-side effect happened, then the worker lost its response and expired.
     let provider = factory.path().join("provider-merge");
     std::fs::write(&provider, "MERGED head-a").unwrap();
@@ -549,6 +550,28 @@ fn competing_writes_and_a_lost_response_reconcile_before_retry() {
         .db()
         .execute("UPDATE claims SET expires=0", [])
         .unwrap();
+    let run = factory.start("merge-bitbucket");
+    factory.run(&[
+        "finish",
+        &run,
+        "complete",
+        "--scanned",
+        "1",
+        "--eligible",
+        "0",
+    ]);
+    factory.fail(&["release", &idle_claim], "claim missing");
+    assert_eq!(
+        factory
+            .db()
+            .query_row(
+                "SELECT count(*) FROM claims WHERE token=?1",
+                [token],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
     factory.fail(&["claim", resource, "recovery"], "reconcile receipt");
     let pending = factory.run(&["pending", "--resource", resource]);
     assert_eq!(pending["receipts"][0]["expected"], "head-a");

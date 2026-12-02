@@ -490,6 +490,12 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                 [now - 30 * 86400])?;
             tx.execute("UPDATE runs SET ended=started, outcome='failed', detail='Run stopped before reporting coverage'
                 WHERE ended IS NULL AND started < ?1", [now - 6 * 3600])?;
+            tx.execute(
+                "DELETE FROM claims WHERE expires<=?1 AND NOT EXISTS
+                 (SELECT 1 FROM receipts WHERE token=claims.token
+                  AND result IN ('pending','unknown','observing','reverting'))",
+                [now],
+            )?;
             Ok(json!({"run":run,"outcome":outcome}))
         }
         Action::Status => status(tx, now),
