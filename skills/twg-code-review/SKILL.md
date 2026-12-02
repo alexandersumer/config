@@ -49,4 +49,4 @@ Create a saved or structured report only when the user asks for one.
 A review request alone does not authorize posting. When the user explicitly asks
 to post, use the relevant provider's native comment tool, check that the findings
 still apply to the current revision, avoid duplicates, and verify the write.
-Keep Slack read-only and do not approve or merge as part of a review.
+Do not approve or merge as part of a review.
