@@ -568,7 +568,16 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         Action::Release { claim } => {
             if tx.execute("DELETE FROM claims WHERE token=?1 AND NOT EXISTS
                 (SELECT 1 FROM receipts WHERE token=?1 AND result IN ('pending','unknown','observing','reverting'))", [&claim])? != 1 {
-                return Err("claim missing or has an unresolved write".into());
+                let settled = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM receipts WHERE token=?1)
+                     AND NOT EXISTS(SELECT 1 FROM receipts WHERE token=?1
+                         AND result IN ('pending','unknown','observing','reverting'))",
+                    [&claim],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if !settled {
+                    return Err("claim missing or has an unresolved write".into());
+                }
             }
             Ok(json!({"released":true}))
         }

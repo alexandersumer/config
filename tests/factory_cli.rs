@@ -840,6 +840,7 @@ fn dispatch_receipt_links_the_assigned_work_and_both_turns() {
     assert!(message.contains("Action for this turn: Resume the exact next action"));
     assert!(message.contains("Recorded evidence: Targeted tests passed"));
     let receipt = handoff["receipt"].to_string();
+    factory.fail(&["release", &claim], "has an unresolved write");
     let args = [
         "resolve",
         &receipt,
@@ -852,6 +853,10 @@ fn dispatch_receipt_links_the_assigned_work_and_both_turns() {
     confirmed.extend(["--destination-turn", "delivery-turn"]);
     assert_eq!(factory.run(&confirmed)["result"], "applied");
     assert_eq!(factory.run(&confirmed)["changed"], false);
+    let next_claim = factory.claim(chat);
+    assert_eq!(factory.run(&["release", &claim])["released"], true);
+    assert_eq!(factory.run(&["release", &next_claim])["released"], true);
+    factory.fail(&["release", "unknown-claim"], "claim missing");
     let last = confirmed.len() - 1;
     confirmed[last] = "different-turn";
     factory.fail(&confirmed, "destination turn must confirm");

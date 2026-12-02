@@ -32,6 +32,8 @@ Use one shared resource key for all actions on the same PR: `pr:bitbucket/worksp
 
 Run the authorized provider write once. Record its exact effect with `resolve applied` after readback. Use `absent` only with evidence that the operation did not occur and is no longer in flight. Otherwise keep it unresolved. `pending` exposes the original intent after a worker exits or loses access. A pending receipt prevents a new writer even after claim expiry. Do not repeat a provider call based on an elapsed timer or a generic failure. Reconcile the specific object and intended effect first. Completed receipts remain evidence. Keep test code from untrusted changes in the repository's supported sandbox or restricted hosted lane without the credentials used for writes.
 
+Resolving a write to a terminal result releases its claim. Retrying that release succeeds after settlement, while an unresolved receipt retains the claim.
+
 For Bitbucket PR writes, reuse a verified branch-settings baseline from the workspace's `.artifacts/software-factory/bitbucket-branch-safeguards.json` when available. Still recheck the exact PR, current source, and required gates before writing. Refresh contradictory or stale settings. The cached settings do not prove that approval itself is bound to the source head.
 
 ## Review pull requests
