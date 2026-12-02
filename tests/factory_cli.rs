@@ -468,6 +468,36 @@ fn settling_merge_preserves_the_acceptance_handoff_across_retries() {
     let waiting = factory.run(&["list", "--due"]);
     assert_eq!(waiting["items"][0]["state"], "waiting");
 
+    let other_runtime = "pr:bitbucket/workspace/repository/13:runtime";
+    put(
+        other_runtime,
+        "active",
+        "rollout",
+        "Verify PR 13",
+        "PR 13 evidence",
+    );
+    let mut wrong_pr = settle;
+    wrong_pr[3] = other_runtime;
+    factory.fail(&wrong_pr, "must belong to the same pull request");
+    let after_mismatch = factory.run(&["list", "--due"]);
+    assert!(after_mismatch["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["key"] == merge && row["state"] == "waiting" && row["evidence"] == "PR 12"));
+    assert!(after_mismatch["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["key"] == other_runtime && row["evidence"] == "PR 13 evidence"));
+    put(
+        other_runtime,
+        "canceled",
+        "rollout",
+        "No further action",
+        "Fixture complete",
+    );
+
     put(
         runtime,
         "active",
@@ -510,7 +540,7 @@ fn settling_merge_preserves_the_acceptance_handoff_across_retries() {
 
     let current = factory.run(&["list"]);
     let items = current["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
     let merge_check = items.iter().find(|item| item["key"] == merge).unwrap();
     let acceptance = items.iter().find(|item| item["key"] == runtime).unwrap();
     assert_eq!(merge_check["state"], "verified");

@@ -743,19 +743,15 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
     Ok(json!({"key":work.key,"state":state,"admitted":admitted,"decision":decision}))
 }
 
-fn observe_conflict(
-    tx: &Transaction<'_>,
-    observation: ConflictObservation,
-    now: i64,
-) -> Result<Value> {
-    let parts: Vec<_> = observation.resource.split('/').collect();
+fn pr_resource(resource: &str) -> Result<(String, &'static str)> {
+    let parts: Vec<_> = resource.split('/').collect();
     let [provider, owner, repository, id] = parts.as_slice() else {
         return Err("use pr:bitbucket/WORKSPACE/REPO/ID or pr:github/OWNER/REPO/ID".into());
     };
     let lane = match *provider {
         "pr:bitbucket" => "merge-bitbucket",
         "pr:github" => "merge-github",
-        _ => return Err("conflict observation requires a supported PR provider".into()),
+        _ => return Err("a supported PR provider is required".into()),
     };
     let valid_slug = |slug: &str| {
         !slug.is_empty()
@@ -763,10 +759,24 @@ fn observe_conflict(
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
     };
-    if !valid_slug(owner) || !valid_slug(repository) || !id.parse::<u64>().is_ok_and(|n| n > 0) {
-        return Err("conflict observation requires a repository and positive PR number".into());
+    if !valid_slug(owner)
+        || !valid_slug(repository)
+        || id.starts_with('0')
+        || !id.bytes().all(|byte| byte.is_ascii_digit())
+        || !id.parse::<u64>().is_ok_and(|n| n > 0)
+    {
+        return Err("a repository and canonical positive PR number are required".into());
     }
-    required(&observation.resource, 230)?;
+    required(resource, 230)?;
+    Ok((format!("{owner}/{repository}"), lane))
+}
+
+fn observe_conflict(
+    tx: &Transaction<'_>,
+    observation: ConflictObservation,
+    now: i64,
+) -> Result<Value> {
+    let (repo, lane) = pr_resource(&observation.resource)?;
     required(&observation.evidence, 1000)?;
     let revisions = [&observation.source_sha, &observation.target_sha];
     if !revisions.iter().all(|sha| {
@@ -807,7 +817,7 @@ fn observe_conflict(
                  ON CONFLICT(key) DO UPDATE SET owner=excluded.owner,next_action=excluded.next_action,
                     capability=excluded.capability,due=excluded.due,state=excluded.state,
                     evidence=excluded.evidence,updated=excluded.updated,signal=excluded.signal",
-                params![key, format!("{owner}/{repository}"), "Provider confirms the PR branch conflict is clear",
+                params![key, repo, "Provider confirms the PR branch conflict is clear",
                     lane, "Claim the PR, recheck both refs, merge the destination into the source, and verify provider mergeability",
                     "Git branch repair and provider readback", now, evidence, signal],
             )?;
@@ -835,6 +845,19 @@ fn observe_conflict(
 }
 
 fn settle_merge(tx: &Transaction<'_>, proof: MergeProof, now: i64) -> Result<Value> {
+    let resource = proof
+        .merge_check
+        .strip_suffix(":merge")
+        .ok_or("merge settlement requires the PR's terminal merge criterion")?;
+    let (expected_repo, _) = pr_resource(resource)?;
+    if let Some(acceptance) = &proof.acceptance {
+        let criterion = acceptance
+            .strip_prefix(resource)
+            .and_then(|value| value.strip_prefix(':'));
+        if !criterion.is_some_and(|value| !matches!(value, "" | "merge" | "conflict")) {
+            return Err("merge and acceptance criteria must belong to the same pull request and serve separate outcomes".into());
+        }
+    }
     for revision in [&proof.source_sha, &proof.merge_sha] {
         if !matches!(revision.len(), 12..=64)
             || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -856,13 +879,13 @@ fn settle_merge(tx: &Transaction<'_>, proof: MergeProof, now: i64) -> Result<Val
         )
         .optional()?
         .ok_or("record the terminal merge check before settling it")?;
+    if repo != expected_repo {
+        return Err("merge criterion repository does not match its PR key".into());
+    }
     if merge_state == "canceled" || merge_state == "verified" && !previous.starts_with(&prefix) {
         return Err("merge check is canceled or already verified with different evidence".into());
     }
     if let Some(acceptance) = &proof.acceptance {
-        if acceptance == &proof.merge_check {
-            return Err("merge and acceptance checks need separate keys".into());
-        }
         let prior: String = tx
             .query_row(
                 "SELECT evidence FROM work WHERE key=?1 AND repo=?2 AND state<>'canceled'",
@@ -870,9 +893,7 @@ fn settle_merge(tx: &Transaction<'_>, proof: MergeProof, now: i64) -> Result<Val
                 |row| row.get(0),
             )
             .optional()?
-            .ok_or(
-                "record the acceptance check in the same repository before settling the merge",
-            )?;
+            .ok_or("record the acceptance check for this PR before settling the merge")?;
         if !prior.starts_with(&prefix) {
             let evidence = format!("{prefix} {prior}");
             required(&evidence, 1200)?;
