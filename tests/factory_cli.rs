@@ -579,6 +579,78 @@ fn settling_merge_preserves_the_acceptance_handoff_across_retries() {
 }
 
 #[test]
+fn dispatch_receipt_links_the_assigned_work_and_both_turns() {
+    let factory = Factory::new();
+    let chat = "chat:local/project";
+    let key = "project:publish";
+    factory.run(&[
+        "put",
+        key,
+        "--repo",
+        "workspace/repository",
+        "--source",
+        "explicit",
+        "--criterion",
+        "Publish the verified change",
+        "--owner",
+        chat,
+        "--next-action",
+        "Push the tested commit",
+        "--capability",
+        "Git",
+        "--due",
+        "0",
+        "--state",
+        "active",
+        "--evidence",
+        "Targeted tests passed",
+    ]);
+    let claim = factory.claim(chat);
+    let mut prepare = [
+        "prepare",
+        &claim,
+        "dispatch",
+        "--expected",
+        "previous-turn",
+        "--work",
+        "other-work",
+        "--intent",
+        "Resume the exact next action",
+    ];
+    factory.fail(&prepare, "assigned to the claimed chat");
+    prepare[6] = key;
+    let receipt = factory.run(&prepare)["receipt"].to_string();
+    let args = [
+        "resolve",
+        &receipt,
+        "applied",
+        "--evidence",
+        "New turn visible",
+    ];
+    factory.fail(&args, "record the destination turn");
+    let mut confirmed = args.to_vec();
+    confirmed.extend(["--destination-turn", "delivery-turn"]);
+    assert_eq!(factory.run(&confirmed)["result"], "applied");
+    assert_eq!(factory.run(&confirmed)["changed"], false);
+    let last = confirmed.len() - 1;
+    confirmed[last] = "different-turn";
+    factory.fail(&confirmed, "destination turn must confirm");
+
+    assert!(factory.run(&["pending", "--resource", chat])["receipts"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let history = factory.run(&["receipts", chat, "--action", "dispatch"]);
+    let dispatch = &history["receipts"][0];
+    assert_eq!(dispatch["expected"], "previous-turn");
+    assert_eq!(dispatch["prior"], "delivery-turn");
+    assert_eq!(dispatch["target"], key);
+    let due = factory.run(&["list", "--owner", chat, "--due"]);
+    assert_eq!(due["items"][0]["key"], key);
+    assert_eq!(due["items"][0]["state"], "active");
+}
+
+#[test]
 fn prepare_rechecks_claim_expiry_after_waiting_for_the_write_lock() {
     let factory = Factory::new();
     let resource = "chat:host/1";

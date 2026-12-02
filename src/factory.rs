@@ -50,6 +50,8 @@ enum Action {
         #[arg(long)]
         repo: Option<String>,
         #[arg(long)]
+        owner: Option<String>,
+        #[arg(long)]
         state: Option<State>,
         #[arg(long)]
         due: bool,
@@ -99,6 +101,9 @@ enum Action {
         before: Option<String>,
         #[arg(long)]
         after: Option<String>,
+        /// Existing work assigned to the destination chat.
+        #[arg(long, conflicts_with_all = ["before", "after"])]
+        work: Option<String>,
         #[arg(long)]
         approval: Option<String>,
         #[arg(long)]
@@ -109,12 +114,23 @@ enum Action {
         #[arg(long)]
         resource: Option<String>,
     },
+    /// Read recent write receipts for one resource, including resolved writes.
+    Receipts {
+        resource: String,
+        #[arg(long)]
+        action: Option<Effect>,
+        #[arg(long, default_value_t = 15)]
+        limit: u32,
+    },
     /// Record a fresh provider readback and resolve an intent.
     Resolve {
         receipt: i64,
         result: Resolution,
         #[arg(long)]
         evidence: String,
+        /// Provider-confirmed turn created by an applied chat dispatch.
+        #[arg(long)]
+        destination_turn: Option<String>,
     },
     /// Inspect or install the independent macOS watchdog.
     Watchdog {
@@ -463,6 +479,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         Action::Admit(work) => put(tx, work, true, now),
         Action::List {
             repo,
+            owner,
             state,
             due,
             conflicts,
@@ -475,10 +492,11 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                  WHERE (?1 IS NULL OR repo=?1) AND (?2 IS NULL OR state=?2)
                  AND (NOT ?5 OR (due<=?6 AND state IN ('ready','active','waiting','blocked')))
                  AND (NOT ?7 OR key GLOB 'pr:*:conflict')
+                 AND (?8 IS NULL OR owner=?8)
                  ORDER BY CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
                  LIMIT ?3 OFFSET ?4",
             )?;
-            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts], |r| {
+            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner], |r| {
                 Ok(json!({"key":r.get::<_,String>(0)?,"repo":r.get::<_,String>(1)?,
                     "source":r.get::<_,String>(2)?,"criterion":r.get::<_,String>(3)?,
                     "owner":r.get::<_,String>(4)?,"next_action":r.get::<_,String>(5)?,
@@ -540,6 +558,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             intent,
             before,
             after,
+            work,
             approval,
             deadline,
         } => {
@@ -571,24 +590,75 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             if rollout && !resource.starts_with("switcheroo:alta-service/stg-east/") {
                 return Err("operational write outside the scheduled ALTA staging scope".into());
             }
+            if let Some(key) = &work {
+                required(key, 240)?;
+                let assigned = action == Effect::Dispatch
+                    && resource.starts_with("chat:")
+                    && tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM work WHERE key=?1 AND owner=?2
+                         AND state IN ('ready','active','waiting','blocked'))",
+                        params![key, resource],
+                        |row| row.get::<_, bool>(0),
+                    )?;
+                if !assigned {
+                    return Err(
+                        "dispatch work must be open and assigned to the claimed chat".into(),
+                    );
+                }
+            }
             tx.execute("INSERT INTO receipts(resource,token,action,expected,intent,prior,target,approval,deadline,prepared,result)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending')",
-                params![resource,claim,name(action),expected,intent,before,after,approval,deadline,now])?;
+                params![resource,claim,name(action),expected,intent,before,work.or(after),approval,deadline,now])?;
             Ok(json!({"receipt":tx.last_insert_rowid(),"resource":resource}))
         }
-        Action::Pending { resource } => pending(tx, resource.as_deref()),
+        Action::Pending { resource } => receipts(tx, resource.as_deref(), None, false, 200),
+        Action::Receipts {
+            resource,
+            action,
+            limit,
+        } => {
+            required(&resource, 300)?;
+            receipts(tx, Some(&resource), action, true, limit.clamp(1, 200))
+        }
         Action::Resolve {
             receipt,
             result,
             evidence,
+            destination_turn,
         } => {
             required(&evidence, 1000)?;
             let result = name(result);
-            let (action, previous) = tx.query_row(
-                "SELECT action,result FROM receipts WHERE id=?1",
+            let (resource, action, previous, expected, prior, target) = tx.query_row(
+                "SELECT resource,action,result,expected,prior,target FROM receipts WHERE id=?1",
                 [receipt],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                    ))
+                },
             )?;
+            let chat_dispatch = action == "dispatch" && resource.starts_with("chat:");
+            if let Some(turn) = &destination_turn {
+                required(turn, 500)?;
+                if !chat_dispatch
+                    || result != "applied"
+                    || turn == &expected
+                    || previous == "applied" && prior.as_ref() != Some(turn)
+                {
+                    return Err("destination turn must confirm the applied chat dispatch".into());
+                }
+            } else if chat_dispatch
+                && target.is_some()
+                && previous != "applied"
+                && result == "applied"
+            {
+                return Err("record the destination turn for this work dispatch".into());
+            }
             let result = if action == "rollout" && result == "applied" {
                 "observing"
             } else {
@@ -614,8 +684,8 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                     return Err("receipt cannot transition to the requested outcome".into());
                 }
                 tx.execute(
-                    "UPDATE receipts SET result=?2,resolved=?3,evidence=?4 WHERE id=?1",
-                    params![receipt, result, now, evidence],
+                    "UPDATE receipts SET result=?2,resolved=?3,evidence=?4,prior=coalesce(?5,prior) WHERE id=?1",
+                    params![receipt, result, now, evidence, destination_turn],
                 )?;
                 if !matches!(result, "unknown" | "observing" | "reverting") {
                     tx.execute(
@@ -944,20 +1014,31 @@ fn claim(
     Ok(json!({"resource":resource,"claim":token,"expires":expires}))
 }
 
-fn pending(tx: &Transaction<'_>, resource: Option<&str>) -> Result<Value> {
+fn receipts(
+    tx: &Transaction<'_>,
+    resource: Option<&str>,
+    action: Option<Effect>,
+    include_resolved: bool,
+    limit: u32,
+) -> Result<Value> {
     let mut query = tx.prepare("SELECT id,resource,action,expected,intent,prior,target,approval,deadline,prepared,result,evidence
-        FROM receipts WHERE result IN ('pending','unknown','observing','reverting') AND (?1 IS NULL OR resource=?1) ORDER BY id LIMIT 200")?;
+        FROM receipts WHERE (?1 IS NULL OR resource=?1) AND (?2 IS NULL OR action=?2)
+        AND (?3 OR result IN ('pending','unknown','observing','reverting'))
+        ORDER BY CASE WHEN ?3 THEN -id ELSE id END LIMIT ?4")?;
     let receipts = query
-        .query_map([resource], |r| {
-            Ok(
-                json!({"id":r.get::<_,i64>(0)?,"resource":r.get::<_,String>(1)?,
+        .query_map(
+            params![resource, action.map(name), include_resolved, limit],
+            |r| {
+                Ok(
+                    json!({"id":r.get::<_,i64>(0)?,"resource":r.get::<_,String>(1)?,
             "action":r.get::<_,String>(2)?,"expected":r.get::<_,String>(3)?,
             "intent":r.get::<_,String>(4)?,"prior":r.get::<_,Option<String>>(5)?,
             "target":r.get::<_,Option<String>>(6)?,"approval":r.get::<_,Option<String>>(7)?,
             "deadline":r.get::<_,Option<i64>>(8)?,"prepared":r.get::<_,i64>(9)?,
             "result":r.get::<_,String>(10)?,"evidence":r.get::<_,Option<String>>(11)?}),
-            )
-        })?
+                )
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({"receipts":receipts}))
 }
