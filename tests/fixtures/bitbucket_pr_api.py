@@ -21,26 +21,21 @@ approved = {2}
 truncated_page = False
 limits = set()
 cooldown = 0
-# Parallel reads arrive late on a busy machine; the wait follows the suite's pace.
-parallel_reads = threading.Barrier(2, timeout=5 * int(os.environ.get('WORKCTL_TEST_PACE', '1')))
 overlap_proven = threading.Event()
+# Leave time for a busy runner to start the other request, within curl's 28-second deadline.
+parallel_reads = threading.Barrier(2, action=overlap_proven.set, timeout=20)
 pool_advanced = threading.Event()
 log = (root / "http.jsonl").open("w", buffering=1)
 
 
 def overlapped():
-    """Hold two concurrent requests together once, as proof that they overlap.
-
-    A barrier stays broken after one timeout and a later retry would wait alone,
-    so requests after the proof pass straight through.
-    """
+    """Require one pair of concurrent requests before allowing subsequent reads."""
     if overlap_proven.is_set():
         return True
     try:
         parallel_reads.wait()
     except threading.BrokenBarrierError:
-        return overlap_proven.is_set()
-    overlap_proven.set()
+        return False
     return True
 
 

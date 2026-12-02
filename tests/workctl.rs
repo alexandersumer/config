@@ -4420,6 +4420,77 @@ finally:
 }
 
 #[test]
+fn native_removal_recovers_from_an_overlapping_sibling_registration_loss() {
+    for dirty in [false, true] {
+        let f = Fixture::new();
+        let sibling = f.worktree.canonicalize().unwrap();
+        let sibling_gitdir = git(&sibling, &["rev-parse", "--absolute-git-dir"]);
+        let target = f.temp.path().join("target-worktree");
+        git(
+            &f.repo,
+            &["worktree", "add", "--detach", target.to_str().unwrap()],
+        );
+        let target = target.canonicalize().unwrap();
+        let shim = f.shim(
+            r#"
+wait_for() {
+    attempts=0
+    while [ ! -e "$1" ]; do
+        [ "$attempts" -lt "$((1000 * PACE))" ] || exit 74
+        attempts=$((attempts + 1))
+        sleep 0.01
+    done
+}
+case " $* " in
+    *' worktree remove '*)
+        for path do :; done
+        if [ "$path" = "$SIBLING" ]; then
+            touch "$PROBE/sibling-started"
+            wait_for "$PROBE/target-failed"
+        elif [ "$path" = "$TARGET" ] && [ ! -e "$PROBE/target-failed" ]; then
+            wait_for "$PROBE/sibling-started"
+            if [ "$DIRTY" = yes ]; then printf 'keep this\n' > "$TARGET/file"; fi
+            touch "$PROBE/target-failed"
+            printf "fatal: Invalid path '%s': No such file or directory\n" "$SIBLING_GITDIR" >&2
+            exit 128
+        fi ;;
+esac
+"#,
+        );
+        let mut command = Command::new(BIN);
+        env(&mut command);
+        with_shim(&mut command, &shim);
+        let out = command
+            .args([
+                "git", "worktree", "clean", "--apply", "--json", "--jobs", "2",
+            ])
+            .arg(&f.repo)
+            .env("PROBE", f.temp.path())
+            .env("SIBLING", &sibling)
+            .env("SIBLING_GITDIR", sibling_gitdir.trim())
+            .env("TARGET", &target)
+            .env("DIRTY", if dirty { "yes" } else { "no" })
+            .output()
+            .unwrap();
+        assert!(
+            f.temp.path().join("target-failed").is_file() && !sibling.exists(),
+            "{}",
+            text(&out)
+        );
+        if dirty {
+            assert!(!out.status.success(), "{}", text(&out));
+            assert_eq!(
+                fs::read_to_string(target.join("file")).unwrap(),
+                "keep this\n"
+            );
+        } else {
+            assert!(out.status.success(), "{}", text(&out));
+            assert!(!target.exists());
+        }
+    }
+}
+
+#[test]
 fn parallel_cleanup_serializes_recovery_of_shared_heads() {
     let f = Fixture::new();
     for n in 0..7 {
