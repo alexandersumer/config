@@ -58,6 +58,7 @@ and functions and refreshes command hashes when loaded.
 | `workctl auth inspect --profile code` | Resolve credential requirements without provider calls |
 | `workctl auth exec -- COMMAND` | Run preflight, then launch a command |
 | `workctl pull-request print-review-request [PULL_REQUEST ...]` | Print open Bitbucket PRs or use `--ready` for a verified approval batch |
+| `workctl pull-request read` | Read the active Bitbucket identity, open PRs, or exact PR evidence with native OAuth |
 | `workctl pull-request approve --author-team TEAM_ID WORKSPACE/REPOSITORY ...` | Approve open Bitbucket Cloud pull requests assigned to you in the specified repositories |
 | `workctl git reset [PATH ...]` | Reset primary checkouts to a verified remote branch |
 | `workctl git worktree clean [PATH ...]` | Preview linked-worktree removal; `--apply` removes eligible worktrees |
@@ -70,6 +71,8 @@ and functions and refreshes command hashes when loaded.
 Use `--help` after any command for options and examples. Help and completion
 generation do not access repositories. Git paths default to the current directory;
 use `--` before paths that begin with a dash.
+
+Bitbucket `read` emits JSON. Use `identity`, `mine WORKSPACE` (including queued PRs), `open WORKSPACE/REPO`, or `show WORKSPACE/REPO#ID` (including terminal PRs). For collections, a page budget or a failed later page returns exit 1 with partial results and an error. Use verified items and leave discovery checkpoints pending until coverage is complete.
 
 ## Authentication
 

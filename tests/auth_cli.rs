@@ -2469,6 +2469,41 @@ fn approval_result(output: Output, code: i32) -> Value {
 }
 
 #[test]
+fn factory_bitbucket_reads_preserve_scope_and_partial_coverage() {
+    let api = PullRequestApi::new("factory_read");
+    let fixture = Fixture::new(json!({"bb_valid":true,"twg_bb_valid":false}));
+    let commands = ["pull-request", "read", "--json"];
+    let read = |args: &[&str], code| {
+        approval_result(
+            api.invocation(&fixture, &commands, args).output().unwrap(),
+            code,
+        )
+    };
+    let identity = read(&["identity"], 0);
+    assert_eq!(identity["schema_version"], 1);
+    assert_eq!(identity["account_id"], "reviewer-account");
+
+    let partial = read(&["--max-pages", "1", "mine", "team"], 1);
+    assert_eq!(partial["status"], "partial");
+    assert_eq!(partial["items"][0]["queued"], true);
+    assert_eq!(partial["items"].as_array().unwrap().len(), 1);
+    let all = read(&["open", "team/one"], 0);
+    assert_eq!(all["status"], "complete");
+    assert_eq!(all["items"][1]["id"], 2);
+    let bad_page = read(&["open", "team/two"], 1);
+    assert_eq!(bad_page["status"], "partial");
+    assert_eq!(bad_page["items"].as_array().unwrap().len(), 1);
+    assert!(bad_page["error"].to_string().contains("escaped"));
+
+    let merged = read(&["show", "team/one#3"], 0);
+    assert_eq!(merged["state"], "MERGED");
+    let tasks = read(&["show", "team/one#3", "--section", "tasks"], 0);
+    assert_eq!(tasks["items"][0]["state"], "RESOLVED");
+    assert!(api.posts().is_empty());
+    assert!(fixture.calls().iter().all(|call| call[0] != "twg"));
+}
+
+#[test]
 fn print_review_request_e2e_discovers_authored_open_prs_across_all_pages_and_workspaces() {
     let api = PullRequestApi::new("discover_review_requests");
     let fixture = Fixture::new(json!({"bb_valid":true}));

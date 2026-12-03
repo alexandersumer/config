@@ -24,12 +24,12 @@ pub(crate) struct Options {
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct Reference {
-    repository: String,
-    id: u64,
+pub(super) struct Reference {
+    pub(super) repository: String,
+    pub(super) id: u64,
 }
 
-fn pull_request(value: &str) -> Result<Reference, String> {
+pub(super) fn pull_request(value: &str) -> Result<Reference, String> {
     let invalid =
         || "expected a Bitbucket Cloud pull request URL or WORKSPACE/REPOSITORY#ID".to_owned();
     let (repo, id) = if let Some(url) = value.strip_prefix("https://bitbucket.org/") {

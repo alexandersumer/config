@@ -2,6 +2,7 @@
 mod author;
 pub(crate) mod print_review_request;
 mod rate_limit;
+pub(crate) mod read;
 mod team;
 
 use crate::auth::{self, process};
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 const API: &str = "https://api.bitbucket.org/2.0";
 const REQUEST_SECONDS: u64 = 30;
 const WORKERS: usize = 4;
-const IDENTITY_URL: &str = "https://api.bitbucket.org/2.0/user?fields=uuid";
+const IDENTITY_URL: &str = "https://api.bitbucket.org/2.0/user?fields=uuid,account_id";
 const MAX_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, clap::Args)]
@@ -202,6 +203,7 @@ struct CredentialState {
 struct Client {
     account: String,
     owner: Option<String>,
+    account_id: Option<String>,
     credentials: Mutex<CredentialState>,
     session: process::Session,
     rate_limit: rate_limit::RateLimit,
@@ -248,6 +250,7 @@ impl Client {
         let mut client = Self {
             account,
             owner: None,
+            account_id: None,
             credentials: Mutex::new(CredentialState {
                 token: Arc::from(token),
                 renewed: false,
@@ -267,6 +270,7 @@ impl Client {
         }
 
         client.owner = Some(me.uuid);
+        client.account_id = me.account_id;
         Ok(client)
     }
 
@@ -486,11 +490,21 @@ impl Client {
         &self,
         endpoint: &str,
         query: &str,
+        visit: impl FnMut(T) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        self.bounded_page(endpoint, query, usize::MAX, visit)
+    }
+
+    fn bounded_page<T: DeserializeOwned>(
+        &self,
+        endpoint: &str,
+        query: &str,
+        max_pages: usize,
         mut visit: impl FnMut(T) -> Result<bool, String>,
     ) -> Result<bool, String> {
         let mut url = format!("{endpoint}?{query}");
         let mut seen = BTreeSet::new();
-        loop {
+        for _ in 0..max_pages {
             if !seen.insert(url.clone()) {
                 return Err("Bitbucket pagination repeated a page".into());
             }
@@ -512,6 +526,7 @@ impl Client {
             }
             url = next;
         }
+        Ok(true)
     }
 
     fn assigned_ids(

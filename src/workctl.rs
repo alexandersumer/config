@@ -38,7 +38,7 @@ enum Operation {
         #[command(subcommand)]
         command: Docker,
     },
-    /// Review actions for Bitbucket Cloud pull requests
+    /// Read evidence and review Bitbucket Cloud pull requests
     #[command(alias = "pr")]
     PullRequest {
         #[command(subcommand)]
@@ -110,6 +110,8 @@ enum Image {
 }
 #[derive(Subcommand, Debug)]
 enum PullRequest {
+    /// Read Bitbucket identity and PR evidence using native OAuth
+    Read(crate::pull_requests::read::Options),
     /// Approve open pull requests assigned to you in the supplied repositories
     Approve(crate::pull_requests::Options),
     /// Print a review request for all your open Bitbucket PRs or the specific PRs you supply
@@ -214,6 +216,9 @@ pub(crate) fn run(args: Vec<OsString>) -> u8 {
                 command: Image::Clean(args),
             },
         } => crate::docker::run(args, cli.json),
+        Operation::PullRequest {
+            command: PullRequest::Read(options),
+        } => crate::pull_requests::read::run(options),
         Operation::PullRequest {
             command: PullRequest::Approve(options),
         } => crate::pull_requests::run(options, cli.json),

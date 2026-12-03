@@ -95,7 +95,31 @@ class Api(http.server.BaseHTTPRequestHandler):
             log.write(json.dumps(["EARLY", path]) + "\n")
             return self.respond(429, {}, 300)
         if path == "/2.0/user" and self.command == "GET":
+            if mode == "factory_read":
+                return self.respond(200, dict(me, account_id="reviewer-account"))
             return self.respond(200, other if mode == "identity_change" and renewed else me)
+        if mode == "factory_read" and self.command == "GET":
+            collection = base + "team/one/pullrequests"
+            authored = "/2.0/workspaces/team/pullrequests/%7Baaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa%7D"
+            if path in {collection, authored} and query.get("state") == ["OPEN"]:
+                page_two = query.get("page") == ["2"]
+                if path == collection and not page_two and query.get("sort") != ["-updated_on"]:
+                    return self.respond(400, {})
+                row = dict(id=2 if page_two else 1, state="OPEN", queued=not page_two,
+                           author=me, destination={"repository": {"full_name": "team/one"}})
+                body = {"values": [row]}
+                if not page_two:
+                    body["next"] = origin + path + "?state=OPEN&page=2"
+                return self.respond(200, body)
+            if path == base + "team/two/pullrequests":
+                return self.respond(200, {"values": [
+                    {"id": 1, "state": "OPEN", "destination": {"repository": {"full_name": "team/two"}}}
+                ], "next": origin + collection + "?page=2"})
+            if path == collection + "/3":
+                return self.respond(200, {"id": 3, "state": "MERGED",
+                                          "merge_commit": {"hash": "abc123"}})
+            if path == collection + "/3/tasks":
+                return self.respond(200, {"values": [{"id": 4, "state": "RESOLVED"}]})
         if mode in {"auth_expiry", "identity_change", "unchanged_token"} and path.endswith("/8/approve") and not renewed:
             (root / "oauth-expired").touch()
             return self.respond(401, {})
