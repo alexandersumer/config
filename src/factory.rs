@@ -45,6 +45,8 @@ enum Action {
     Put(Work),
     /// Reconcile conflict repair from a fresh provider observation.
     ObserveConflict(ConflictObservation),
+    /// Reconcile required CI repair from checks scoped to the live source head.
+    ObserveCi(CiObservation),
     /// Attach a provider-confirmed merge to acceptance and close its merge check.
     SettleMerge(MergeProof),
     /// Read work records in priority and due order.
@@ -66,6 +68,9 @@ enum Action {
         due: bool,
         #[arg(long)]
         conflicts: bool,
+        /// List PR repairs and their progress.
+        #[arg(long)]
+        repairs: bool,
         /// List due candidates from enabled sources with an open repository slot.
         #[arg(long)]
         admission_candidates: bool,
@@ -163,11 +168,12 @@ enum Lane {
     Robustness,
 }
 
+const MERGE_CADENCE: i64 = 600;
 const LANES: [(Lane, i64); 8] = [
     (Lane::Resume, 1800),
     (Lane::Review, 1800),
-    (Lane::MergeBitbucket, 600),
-    (Lane::MergeGithub, 600),
+    (Lane::MergeBitbucket, MERGE_CADENCE),
+    (Lane::MergeGithub, MERGE_CADENCE),
     (Lane::Rollout, 1800),
     (Lane::Cleanup, 2 * 3600),
     (Lane::Intake, 3600),
@@ -222,6 +228,7 @@ enum Mode {
 enum Effect {
     Dispatch,
     Push,
+    CiRetry,
     Comment,
     Task,
     Review,
@@ -257,6 +264,26 @@ struct ConflictObservation {
     target_sha: String,
     #[arg(long)]
     evidence: String,
+}
+
+#[derive(Debug, Args)]
+struct CiObservation {
+    resource: String,
+    status: CiState,
+    #[arg(long)]
+    source_sha: String,
+    /// Previously recorded failed head, required to settle on a different head.
+    #[arg(long)]
+    previous_head: Option<String>,
+    #[arg(long)]
+    evidence: String,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum CiState {
+    Failed,
+    Clear,
+    Closed,
 }
 
 #[derive(Debug, Args)]
@@ -313,6 +340,12 @@ struct Work {
     /// Independent ownership, reproduction, or live evidence confirming the source.
     #[arg(long)]
     corroboration: Option<String>,
+    /// Evidence of the first substantive repair action already taken.
+    #[arg(long)]
+    first_action: Option<String>,
+    /// Current external dependency and who or what clears it.
+    #[arg(long)]
+    dependency: Option<String>,
 }
 
 fn name(value: impl ValueEnum) -> String {
@@ -381,17 +414,22 @@ fn open(workspace: &Path, timestamp: i64) -> Result<Connection> {
     let mut conn = Connection::open(db)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
-    if conn.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? != 1 {
+    if conn.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? != 2 {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         match tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? {
             0 => {
                 tx.execute_batch(include_str!("factory/schema.sql"))?;
                 tx.execute("INSERT INTO installed VALUES (?1)", [timestamp])?;
-                tx.pragma_update(None, "user_version", 1)?;
             }
             1 => {}
+            2 => {
+                tx.commit()?;
+                return Ok(conn);
+            }
             version => return Err(format!("unsupported factory database version {version}").into()),
         }
+        tx.execute_batch(include_str!("factory/repair.sql"))?;
+        tx.pragma_update(None, "user_version", 2)?;
         tx.commit()?;
     }
     Ok(conn)
@@ -504,6 +542,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         Action::Status => status(tx, now),
         Action::Put(work) => put(tx, work, false, now),
         Action::ObserveConflict(observation) => observe_conflict(tx, observation, now),
+        Action::ObserveCi(observation) => observe_ci(tx, observation, now),
         Action::SettleMerge(proof) => settle_merge(tx, proof, now),
         Action::Admit(work) => put(tx, work, true, now),
         Action::List {
@@ -515,6 +554,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             state,
             due,
             conflicts,
+            repairs,
             admission_candidates,
             limit,
             offset,
@@ -527,10 +567,12 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             let (pr_prefix, pr_repo) = pr_scope.unzip();
             let mut query = tx.prepare(
                 "SELECT key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,
-                 baseline,signal,decision,impact,corroboration FROM work
+                 baseline,signal,decision,impact,corroboration,
+                 repair_detected_at,repair_started_at,repair_start_evidence,repair_verified_at,repair_dependency FROM work
                  WHERE (?1 IS NULL OR repo=?1) AND (?2 IS NULL OR state=?2)
                  AND (NOT ?5 OR ?13 OR (due<=?6 AND state IN ('ready','active','waiting','blocked')))
                  AND (NOT ?7 OR key GLOB 'pr:*:conflict')
+                 AND (NOT ?14 OR repair_detected_at IS NOT NULL OR key GLOB 'pr:*:conflict')
                  AND (?8 IS NULL OR owner=?8)
                  AND (?9 IS NULL OR capability=?9)
                  AND (?10 IS NULL OR substr(owner,1,length(?10))=?10)
@@ -546,7 +588,7 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                           CASE source WHEN 'explicit' THEN 0 ELSE 1 END,due,key
                  LIMIT ?3 OFFSET ?4",
             )?;
-            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability,owner_prefix,pr_prefix,pr_repo,admission_candidates], |r| {
+            let items = query.query_map(params![repo, state.map(name), limit.clamp(1, 200), offset,due,now,conflicts,owner,capability,owner_prefix,pr_prefix,pr_repo,admission_candidates,repairs], |r| {
                 Ok(json!({"key":r.get::<_,String>(0)?,"repo":r.get::<_,String>(1)?,
                     "source":r.get::<_,String>(2)?,"criterion":r.get::<_,String>(3)?,
                     "owner":r.get::<_,String>(4)?,"next_action":r.get::<_,String>(5)?,
@@ -554,7 +596,10 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                     "state":r.get::<_,String>(8)?,"evidence":r.get::<_,String>(9)?,
                     "admitted":r.get::<_,bool>(10)?,"baseline":r.get::<_,Option<String>>(11)?,
                     "signal":r.get::<_,Option<String>>(12)?,"decision":r.get::<_,Option<String>>(13)?,
-                    "impact":r.get::<_,Option<String>>(14)?,"corroboration":r.get::<_,Option<String>>(15)?}))
+                    "impact":r.get::<_,Option<String>>(14)?,"corroboration":r.get::<_,Option<String>>(15)?,
+                    "repair_detected_at":r.get::<_,Option<i64>>(16)?,"repair_started_at":r.get::<_,Option<i64>>(17)?,
+                    "repair_start_evidence":r.get::<_,Option<String>>(18)?,"repair_verified_at":r.get::<_,Option<i64>>(19)?,
+                    "repair_dependency":r.get::<_,Option<String>>(20)?}))
             })?.collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(json!({"items":items}))
         }
@@ -623,8 +668,10 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
         } => {
             required(&expected, 500)?;
             required(&intent, 1000)?;
-            if matches!(action, Effect::Review | Effect::Task | Effect::Merge)
-                && observed.as_deref() != Some(&expected)
+            if matches!(
+                action,
+                Effect::Review | Effect::Task | Effect::Merge | Effect::CiRetry
+            ) && observed.as_deref() != Some(&expected)
             {
                 return Err("provider head differs from the reviewed head or was not read".into());
             }
@@ -649,6 +696,29 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
             if action == Effect::Task && !resource.starts_with("pr:bitbucket/") {
                 return Err("a native task action needs a Bitbucket PR claim".into());
             }
+            if action == Effect::CiRetry {
+                pr_resource(&resource)?;
+                if !is_git_hash(&expected) {
+                    return Err("a CI retry needs the observed PR source commit hash".into());
+                }
+                let check = before
+                    .as_deref()
+                    .ok_or("a CI retry needs --before with the required check key")?;
+                let attempted: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM receipts WHERE resource=?1 AND action='ci-retry'
+                     AND prior=?2 AND result<>'absent'
+                     AND (substr(lower(expected),1,length(?3))=lower(?3)
+                       OR substr(lower(?3),1,length(expected))=lower(expected)))",
+                    params![resource, check, expected],
+                    |row| row.get(0),
+                )?;
+                if attempted {
+                    return Err(
+                        "this required check already has a retry receipt for the observed head"
+                            .into(),
+                    );
+                }
+            }
             if rollout && !resource.starts_with("switcheroo:alta-service/stg-east/") {
                 return Err("operational write outside the scheduled ALTA staging scope".into());
             }
@@ -659,12 +729,12 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                 if action != Effect::Dispatch || !resource.starts_with("chat:") {
                     return Err(assignment_error.into());
                 }
-                let (repo, criterion, evidence): (String, String, String) = tx
+                let (repo, criterion, evidence, repair): (String, String, String, bool) = tx
                     .query_row(
-                        "SELECT repo,criterion,evidence FROM work WHERE key=?1 AND owner=?2
+                        "SELECT repo,criterion,evidence,repair_detected_at IS NOT NULL FROM work WHERE key=?1 AND owner=?2
                          AND state IN ('ready','active','waiting','blocked')",
                         params![key, resource],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                     )
                     .optional()?
                     .ok_or(assignment_error)?;
@@ -675,7 +745,12 @@ fn apply(tx: &Transaction<'_>, command: Action, now: i64) -> Result<Value> {
                      Confirm the action against my latest scope and fresh evidence, then take it in the existing worktree. \
                      Continue independent authorized work and update this criterion with what advanced or the exact gate, owner, and next check.\n\n\
                      For a full local integration environment or local timing benchmark, use the project's existing authorized hosted workflow and keep the original acceptance criteria. \
-                     If the check specifically requires this Mac, leave it due and continue independent work unless I explicitly requested the local run."
+                     If the check specifically requires this Mac, leave it due and continue independent work unless I explicitly requested the local run.{}",
+                    if repair {
+                        "\n\nKeep this repair due until you take a substantive action and record its evidence with put --first-action, or record the current external dependency with put --dependency. Record clear only from fresh provider proof."
+                    } else {
+                        ""
+                    }
                 ))
             } else {
                 None
@@ -791,6 +866,8 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
         &work.decision,
         &work.impact,
         &work.corroboration,
+        &work.first_action,
+        &work.dependency,
     ]
     .into_iter()
     .flatten()
@@ -803,7 +880,7 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
     let source = name(work.source);
     let existing = tx
         .query_row(
-            "SELECT repo,source,state,admitted FROM work WHERE key=?1",
+            "SELECT repo,source,state,admitted,repair_detected_at IS NOT NULL FROM work WHERE key=?1",
             [&work.key],
             |r| {
                 Ok((
@@ -811,15 +888,24 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, bool>(3)?,
+                    r.get::<_, bool>(4)?,
                 ))
             },
         )
         .optional()?;
+    if (work.first_action.is_some() || work.dependency.is_some())
+        && !existing.as_ref().is_some_and(|row| row.4)
+    {
+        return Err("repair progress requires an observed PR repair".into());
+    }
+    if work.dependency.is_some() && !matches!(work.state, State::Waiting | State::Blocked) {
+        return Err("a dependency requires waiting or blocked repair state".into());
+    }
     // A malformed legacy record can still be retired.
     if work.capability == "pr-task" && (work.state != State::Canceled || existing.is_none()) {
         validate_task_key(&work.key, &work.repo)?;
     }
-    if let Some((repo, original_source, original_state, _)) = &existing {
+    if let Some((repo, original_source, original_state, _, _)) = &existing {
         if repo != &work.repo || original_source != &source {
             return Err("criterion key already belongs to another repository or source".into());
         }
@@ -837,7 +923,7 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
         if work.source == Source::Explicit || work.state != State::Candidate {
             return Err("admit requires an external candidate".into());
         }
-        if let Some((_, _, state, admitted)) = &existing {
+        if let Some((_, _, state, admitted, _)) = &existing {
             if state != "candidate" {
                 return Ok(
                     json!({"key":work.key,"state":state,"admitted":admitted,"decision":"existing"}),
@@ -881,25 +967,30 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
         }
     } else if work.source != Source::Explicit && !admitted && work.state != State::Candidate {
         let retiring_candidate = work.state == State::Canceled
-            && existing
-                .as_ref()
-                .is_some_and(|(_, _, state, _)| matches!(state.as_str(), "candidate" | "canceled"));
+            && existing.as_ref().is_some_and(|(_, _, state, _, _)| {
+                matches!(state.as_str(), "candidate" | "canceled")
+            });
         if !retiring_candidate {
             return Err(
                 "external work must be admitted under policy before it can be advanced".into(),
             );
         }
     }
-    tx.execute("INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,updated,baseline,signal,decision,impact,corroboration)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+    tx.execute("INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,updated,baseline,signal,decision,impact,corroboration,
+        repair_started_at,repair_start_evidence,repair_dependency)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
         ON CONFLICT(key) DO UPDATE SET criterion=excluded.criterion,owner=excluded.owner,
         next_action=excluded.next_action,capability=excluded.capability,due=excluded.due,state=excluded.state,
         evidence=excluded.evidence,admitted=excluded.admitted,updated=excluded.updated,
         baseline=coalesce(excluded.baseline,work.baseline),signal=coalesce(excluded.signal,work.signal),
         decision=coalesce(excluded.decision,work.decision),impact=coalesce(excluded.impact,work.impact),
-        corroboration=coalesce(excluded.corroboration,work.corroboration)",
+        corroboration=coalesce(excluded.corroboration,work.corroboration),
+        repair_started_at=coalesce(work.repair_started_at,excluded.repair_started_at),
+        repair_start_evidence=coalesce(work.repair_start_evidence,excluded.repair_start_evidence),
+        repair_dependency=excluded.repair_dependency",
         params![work.key,work.repo,source,work.criterion,work.owner,work.next_action,
-            work.capability,work.due,state,work.evidence,admitted,now,work.baseline,work.signal,work.decision,work.impact,work.corroboration])?;
+            work.capability,work.due,state,work.evidence,admitted,now,work.baseline,work.signal,work.decision,work.impact,work.corroboration,
+            work.first_action.as_ref().map(|_| now),work.first_action,work.dependency])?;
     Ok(json!({"key":work.key,"state":state,"admitted":admitted,"decision":decision}))
 }
 
@@ -948,17 +1039,17 @@ fn validate_task_key(key: &str, repository: &str) -> Result<()> {
     Ok(())
 }
 
+fn is_git_hash(sha: &str) -> bool {
+    (12..=64).contains(&sha.len()) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 fn observe_conflict(
     tx: &Transaction<'_>,
     observation: ConflictObservation,
     now: i64,
 ) -> Result<Value> {
-    let (repo, lane) = pr_resource(&observation.resource)?;
-    required(&observation.evidence, 1000)?;
     let revisions = [&observation.source_sha, &observation.target_sha];
-    if !revisions.iter().all(|sha| {
-        (12..=64).contains(&sha.len()) && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-    }) {
+    if !revisions.iter().all(|sha| is_git_hash(sha)) {
         return Err("source and target revisions must be Git commit hashes".into());
     }
     let signal = format!(
@@ -966,7 +1057,88 @@ fn observe_conflict(
         revisions[0].to_ascii_lowercase(),
         revisions[1].to_ascii_lowercase()
     );
-    let key = format!("{}:conflict", observation.resource);
+    let state = match observation.status {
+        ConflictState::Conflicting => State::Ready,
+        ConflictState::Clear => State::Verified,
+        ConflictState::Closed => State::Canceled,
+    };
+    record_repair(
+        tx,
+        &observation.resource,
+        RepairKind::Conflict,
+        state,
+        &signal,
+        &observation.evidence,
+        now,
+    )
+}
+
+fn observe_ci(tx: &Transaction<'_>, observation: CiObservation, now: i64) -> Result<Value> {
+    if !is_git_hash(&observation.source_sha) {
+        return Err("source revision must be a Git commit hash".into());
+    }
+    let state = match observation.status {
+        CiState::Failed => State::Ready,
+        CiState::Clear => State::Verified,
+        CiState::Closed => State::Canceled,
+    };
+    let head = observation.source_sha.to_ascii_lowercase();
+    if state != State::Ready {
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT signal FROM work WHERE key=?1 AND state IN ('ready','active','waiting','blocked')",
+                [format!("{}:ci", observation.resource)],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let expected = observation.previous_head.as_deref().unwrap_or(&head);
+        if current.is_some_and(|head| !head.eq_ignore_ascii_case(expected)) {
+            return Err(
+                "CI repair has a different recorded head; reread the repair and provider".into(),
+            );
+        }
+    }
+    record_repair(
+        tx,
+        &observation.resource,
+        RepairKind::Ci,
+        state,
+        &head,
+        &observation.evidence,
+        now,
+    )
+}
+
+enum RepairKind {
+    Conflict,
+    Ci,
+}
+
+fn record_repair(
+    tx: &Transaction<'_>,
+    resource: &str,
+    kind: RepairKind,
+    state: State,
+    signal: &str,
+    evidence: &str,
+    now: i64,
+) -> Result<Value> {
+    let (repo, lane) = pr_resource(resource)?;
+    required(evidence, 1000)?;
+    let (suffix, criterion, next_action, capability, label) = match kind {
+        RepairKind::Conflict => (
+            "conflict", "Provider confirms the PR branch conflict is clear",
+            "Claim the PR, recheck both refs, merge the destination into the source, and verify provider mergeability",
+            "Git branch repair and provider readback", "Source/target",
+        ),
+        RepairKind::Ci => (
+            "ci", "Required CI passes on the current PR source head",
+            "Identify the failed required check on the live head and take the first authorized repair action",
+            "Required CI repair and provider readback", "Source",
+        ),
+    };
+    let key = format!("{resource}:{suffix}");
     let previous = tx
         .query_row(
             "SELECT state,signal,due FROM work WHERE key=?1",
@@ -980,45 +1152,52 @@ fn observe_conflict(
             },
         )
         .optional()?;
-    let evidence = format!("Source/target {signal}. {}", observation.evidence);
-    let (state, due) = match observation.status {
-        ConflictState::Conflicting => {
-            if let Some((state, Some(prior), due)) = &previous {
-                if prior == &signal && !matches!(state.as_str(), "verified" | "canceled") {
-                    return Ok(json!({"key":key,"state":state,"due":due}));
-                }
+    let evidence = format!("{label} {signal}. {evidence}");
+    if state == State::Ready {
+        if let Some((prior_state, Some(prior), due)) = &previous {
+            if prior == signal && !matches!(prior_state.as_str(), "verified" | "canceled") {
+                tx.execute(
+                    "UPDATE work SET repair_detected_at=?2 WHERE key=?1 AND repair_detected_at IS NULL",
+                    params![key, now],
+                )?;
+                return Ok(json!({"key":key,"state":prior_state,"due":due}));
             }
-            tx.execute(
-                "INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,updated,signal)
-                 VALUES (?1,?2,'explicit',?3,?4,?5,?6,?7,'ready',?8,0,?7,?9)
-                 ON CONFLICT(key) DO UPDATE SET owner=excluded.owner,next_action=excluded.next_action,
-                    capability=excluded.capability,due=excluded.due,state=excluded.state,
-                    evidence=excluded.evidence,updated=excluded.updated,signal=excluded.signal",
-                params![key, repo, "Provider confirms the PR branch conflict is clear",
-                    lane, "Claim the PR, recheck both refs, merge the destination into the source, and verify provider mergeability",
-                    "Git branch repair and provider readback", now, evidence, signal],
-            )?;
-            ("ready", Some(now))
         }
-        ConflictState::Clear | ConflictState::Closed => {
-            let Some((prior_state, _, _)) = previous else {
-                return Ok(json!({"key":key,"state":null,"due":null}));
-            };
-            if matches!(prior_state.as_str(), "verified" | "canceled") {
-                return Ok(json!({"key":key,"state":prior_state,"due":null}));
-            }
-            let state = match observation.status {
-                ConflictState::Clear => "verified",
-                _ => "canceled",
-            };
-            tx.execute(
-                "UPDATE work SET state=?2,evidence=?3,signal=?4,updated=?5 WHERE key=?1",
-                params![key, state, evidence, signal, now],
-            )?;
-            (state, None)
-        }
+        tx.execute(
+            "INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,updated,signal,repair_detected_at)
+             VALUES (?1,?2,'explicit',?3,?4,?5,?6,?7,'ready',?8,0,?7,?9,?7)
+             ON CONFLICT(key) DO UPDATE SET
+                owner=CASE WHEN work.state IN ('verified','canceled') THEN excluded.owner ELSE work.owner END,
+                next_action=excluded.next_action,capability=excluded.capability,
+                due=excluded.due,state=excluded.state,evidence=excluded.evidence,updated=excluded.updated,
+                signal=excluded.signal,repair_dependency=NULL,repair_verified_at=NULL,
+                repair_detected_at=CASE WHEN work.state IN ('verified','canceled') THEN excluded.repair_detected_at
+                    ELSE coalesce(work.repair_detected_at,excluded.repair_detected_at) END,
+                repair_started_at=CASE WHEN work.state IN ('verified','canceled') THEN NULL ELSE work.repair_started_at END,
+                repair_start_evidence=CASE WHEN work.state IN ('verified','canceled') THEN NULL ELSE work.repair_start_evidence END",
+            params![key, repo, criterion, lane, next_action, capability, now, evidence, signal],
+        )?;
+        return Ok(json!({"key":key,"state":"ready","due":now}));
+    }
+    let Some((prior_state, _, _)) = previous else {
+        return Ok(json!({"key":key,"state":null,"due":null}));
     };
-    Ok(json!({"key":key,"state":state,"due":due}))
+    if matches!(prior_state.as_str(), "verified" | "canceled") {
+        return Ok(json!({"key":key,"state":prior_state,"due":null}));
+    }
+    tx.execute(
+        "UPDATE work SET state=?2,evidence=?3,signal=?4,updated=?5,repair_dependency=NULL,
+         repair_verified_at=?6 WHERE key=?1",
+        params![
+            key,
+            name(state),
+            evidence,
+            signal,
+            now,
+            (state == State::Verified).then_some(now)
+        ],
+    )?;
+    Ok(json!({"key":key,"state":name(state),"due":null}))
 }
 
 fn settle_merge(tx: &Transaction<'_>, proof: MergeProof, now: i64) -> Result<Value> {
@@ -1210,11 +1389,17 @@ fn status(tx: &Transaction<'_>, now: i64) -> Result<Value> {
             "scanned":scanned,"eligible":eligible,"detail":detail}));
     }
     let mut overdue = tx.prepare(
-        "SELECT key,owner,next_action,due FROM work
-         WHERE state IN ('ready','active') AND due<=?1 ORDER BY due,key LIMIT 50",
+        "SELECT key,owner,next_action,due,repair_detected_at,repair_started_at FROM work
+         WHERE (state IN ('ready','active') AND due<=?1)
+            OR (state IN ('ready','active','waiting','blocked')
+                AND repair_dependency IS NULL
+                AND (repair_detected_at IS NOT NULL OR key GLOB 'pr:*:conflict')
+                AND (due<=?1 OR (repair_started_at IS NULL AND repair_detected_at<=?2)))
+         ORDER BY due,key LIMIT 50",
     )?;
-    let items = overdue.query_map([now], |r| Ok(json!({"key":r.get::<_,String>(0)?,
-        "owner":r.get::<_,String>(1)?,"next_action":r.get::<_,String>(2)?,"due":r.get::<_,i64>(3)?})))?
+    let items = overdue.query_map([now, now - MERGE_CADENCE], |r| Ok(json!({"key":r.get::<_,String>(0)?,
+        "owner":r.get::<_,String>(1)?,"next_action":r.get::<_,String>(2)?,"due":r.get::<_,i64>(3)?,
+        "repair_detected_at":r.get::<_,Option<i64>>(4)?,"repair_started_at":r.get::<_,Option<i64>>(5)?})))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if !items.is_empty() {
         alerts.push("Eligible factory work is overdue".into());

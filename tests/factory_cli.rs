@@ -260,6 +260,218 @@ fn watchdog_marks_lanes_overdue_after_two_scheduled_intervals() {
 }
 
 #[test]
+fn required_ci_repair_stays_visible_until_work_starts_and_provider_checks_pass() {
+    let factory = Factory::new();
+    let pr = "pr:bitbucket/workspace/repository/12";
+    let key = format!("{pr}:ci");
+    let from = "aa0123456789";
+    let to = "bb0123456789";
+    let observe = |state, head| {
+        factory.run(&[
+            "observe-ci",
+            pr,
+            state,
+            "--source-sha",
+            head,
+            "--evidence",
+            "Required PR build checked at the live source head",
+        ])
+    };
+    let items = || factory.run(&["list", "--pr", pr, "--repairs"])["items"][0].clone();
+    let put = |state, owner, extra: &[&str]| {
+        let mut args = vec![
+            "put",
+            &key,
+            "--repo",
+            "workspace/repository",
+            "--source",
+            "explicit",
+            "--criterion",
+            "Required builds pass",
+            "--owner",
+            owner,
+            "--next-action",
+            "Recheck the failed required build",
+            "--capability",
+            "Required CI repair",
+            "--due",
+            "0",
+            "--state",
+            state,
+            "--evidence",
+            "Failed required Bitbucket build 123",
+        ];
+        args.extend(extra);
+        factory.run(&args)
+    };
+
+    assert!(observe("clear", from)["state"].is_null());
+    assert_eq!(observe("failed", from)["state"], "ready");
+    let detected = items()["repair_detected_at"].clone();
+    assert!(detected.is_number());
+    let chat = "chat:local/unavailable-repair-owner";
+    put("waiting", chat, &[]);
+    assert_eq!(observe("failed", from)["state"], "waiting");
+    assert_eq!(factory.run(&["status"])["overdue"][0]["key"], key);
+    assert_eq!(factory.run(&["status"])["overdue"][0]["owner"], chat);
+    assert!(items()["repair_started_at"].is_null());
+    factory
+        .db()
+        .execute(
+            "UPDATE work SET repair_detected_at=1,due=9999999999 WHERE key=?1",
+            [&key],
+        )
+        .unwrap();
+    assert_eq!(factory.run(&["status"])["overdue"][0]["key"], key);
+    let detected = items()["repair_detected_at"].clone();
+
+    put(
+        "blocked",
+        "merge-bitbucket",
+        &[
+            "--dependency",
+            "Alex must authorize this source branch push",
+        ],
+    );
+    assert_eq!(factory.run(&["status"])["overdue"], json!([]));
+    let retry_args = |claim: &str, head: &str| {
+        [
+            "prepare",
+            claim,
+            "ci-retry",
+            "--expected",
+            head,
+            "--observed",
+            head,
+            "--before",
+            "pullrequests:main",
+            "--intent",
+            "Retry timed-out runner 123",
+        ]
+        .map(str::to_owned)
+    };
+    let retry = retry_args(&factory.claim(pr), from);
+    let receipt = factory.run(&retry.iter().map(String::as_str).collect::<Vec<_>>());
+    factory.run(&[
+        "resolve",
+        &receipt["receipt"].to_string(),
+        "applied",
+        "--evidence",
+        "Hosted build 124 started",
+    ]);
+    let retry = retry_args(&factory.claim(pr), "aa0123456789bbbb");
+    factory.fail(
+        &retry.iter().map(String::as_str).collect::<Vec<_>>(),
+        "already has a retry receipt",
+    );
+    put(
+        "active",
+        "merge-bitbucket",
+        &[
+            "--first-action",
+            "Started retry 124 for confirmed runner loss",
+        ],
+    );
+    put(
+        "waiting",
+        "merge-bitbucket",
+        &["--dependency", "Bitbucket pipeline 124 is running"],
+    );
+    assert!(items()["repair_started_at"].is_number());
+    assert_eq!(
+        items()["repair_start_evidence"],
+        "Started retry 124 for confirmed runner loss"
+    );
+    assert_eq!(observe("failed", to)["state"], "ready");
+    assert_eq!(items()["repair_detected_at"], detected);
+    assert!(items()["repair_dependency"].is_null());
+    factory.fail(
+        &[
+            "observe-ci",
+            pr,
+            "clear",
+            "--source-sha",
+            from,
+            "--evidence",
+            "A response from the previously observed revision",
+        ],
+        "different recorded head",
+    );
+    assert_eq!(
+        factory.run(&[
+            "observe-ci",
+            pr,
+            "clear",
+            "--source-sha",
+            "cc0123456789",
+            "--previous-head",
+            to,
+            "--evidence",
+            "All required builds passed on the fixed PR head",
+        ])["state"],
+        "verified"
+    );
+    assert!(items()["repair_verified_at"].is_number());
+    assert_eq!(
+        factory.run(&["list", "--repairs", "--due"])["items"],
+        json!([])
+    );
+    assert_eq!(observe("failed", to)["state"], "ready");
+    assert!(items()["repair_started_at"].is_null());
+    assert!(items()["repair_verified_at"].is_null());
+}
+
+#[test]
+fn an_existing_conflict_survives_the_repair_progress_upgrade() {
+    use std::fs::{DirBuilder, OpenOptions};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let factory = Factory::new();
+    let dir = factory.path().join(".artifacts/software-factory");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(dir.join("state.sqlite3"))
+        .unwrap();
+    let db = factory.db();
+    db.execute_batch(include_str!("../src/factory/schema.sql"))
+        .unwrap();
+    db.execute_batch("PRAGMA user_version=1;
+        INSERT INTO installed VALUES (1);
+        INSERT INTO work(key,repo,source,criterion,owner,next_action,capability,due,state,evidence,admitted,updated,signal)
+        VALUES('pr:bitbucket/workspace/repository/12:conflict','workspace/repository','explicit','Fix conflict',
+          'merge-bitbucket','Recover Git access','Git repair',0,'blocked','SSH failure',0,1,'aa0123456789/bb0123456789');"
+    ).unwrap();
+    drop(db);
+
+    let overdue = factory.run(&["status"]);
+    assert_eq!(overdue["overdue"][0]["next_action"], "Recover Git access");
+    assert_eq!(
+        factory.run(&[
+            "observe-conflict",
+            "pr:bitbucket/workspace/repository/12",
+            "conflicting",
+            "--source-sha",
+            "aa0123456789",
+            "--target-sha",
+            "bb0123456789",
+            "--evidence",
+            "Current provider conflict",
+        ])["state"],
+        "blocked"
+    );
+    let item = &factory.run(&["list", "--repairs"])["items"][0];
+    assert_eq!(item["evidence"], "SSH failure");
+    assert!(item["repair_detected_at"].is_number());
+}
+
+#[test]
 fn a_destination_change_reopens_conflict_repair_without_releasing_the_merge_hold() {
     let factory = Factory::new();
     let pr = "pr:bitbucket/workspace/repository/12";
