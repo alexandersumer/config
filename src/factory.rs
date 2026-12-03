@@ -905,9 +905,12 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
     if work.capability == "pr-task" && (work.state != State::Canceled || existing.is_none()) {
         validate_task_key(&work.key, &work.repo)?;
     }
-    if let Some((repo, original_source, original_state, _, _)) = &existing {
+    if let Some((repo, original_source, original_state, _, repair)) = &existing {
         if repo != &work.repo || original_source != &source {
             return Err("criterion key already belongs to another repository or source".into());
+        }
+        if *repair && matches!(work.state, State::Verified | State::Canceled) {
+            return Err("PR repairs must be settled with observe-ci or observe-conflict".into());
         }
         if !admit
             && matches!(original_state.as_str(), "verified" | "canceled")
@@ -982,7 +985,8 @@ fn put(tx: &Transaction<'_>, work: Work, admit: bool, now: i64) -> Result<Value>
         ON CONFLICT(key) DO UPDATE SET criterion=excluded.criterion,owner=excluded.owner,
         next_action=excluded.next_action,capability=excluded.capability,due=excluded.due,state=excluded.state,
         evidence=excluded.evidence,admitted=excluded.admitted,updated=excluded.updated,
-        baseline=coalesce(excluded.baseline,work.baseline),signal=coalesce(excluded.signal,work.signal),
+        baseline=coalesce(excluded.baseline,work.baseline),
+        signal=CASE WHEN work.repair_detected_at IS NOT NULL THEN work.signal ELSE coalesce(excluded.signal,work.signal) END,
         decision=coalesce(excluded.decision,work.decision),impact=coalesce(excluded.impact,work.impact),
         corroboration=coalesce(excluded.corroboration,work.corroboration),
         repair_started_at=coalesce(work.repair_started_at,excluded.repair_started_at),
@@ -1141,20 +1145,21 @@ fn record_repair(
     let key = format!("{resource}:{suffix}");
     let previous = tx
         .query_row(
-            "SELECT state,signal,due FROM work WHERE key=?1",
+            "SELECT state,signal,due,repair_detected_at IS NOT NULL AND repair_verified_at IS NULL FROM work WHERE key=?1",
             [&key],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, i64>(2)?,
+                    row.get::<_, bool>(3)?,
                 ))
             },
         )
         .optional()?;
     let evidence = format!("{label} {signal}. {evidence}");
     if state == State::Ready {
-        if let Some((prior_state, Some(prior), due)) = &previous {
+        if let Some((prior_state, Some(prior), due, _)) = &previous {
             if prior == signal && !matches!(prior_state.as_str(), "verified" | "canceled") {
                 tx.execute(
                     "UPDATE work SET repair_detected_at=?2 WHERE key=?1 AND repair_detected_at IS NULL",
@@ -1179,10 +1184,12 @@ fn record_repair(
         )?;
         return Ok(json!({"key":key,"state":"ready","due":now}));
     }
-    let Some((prior_state, _, _)) = previous else {
+    let Some((prior_state, _, _, missing_verification)) = previous else {
         return Ok(json!({"key":key,"state":null,"due":null}));
     };
-    if matches!(prior_state.as_str(), "verified" | "canceled") {
+    let restore_verification =
+        prior_state == "verified" && state == State::Verified && missing_verification;
+    if !restore_verification && matches!(prior_state.as_str(), "verified" | "canceled") {
         return Ok(json!({"key":key,"state":prior_state,"due":null}));
     }
     tx.execute(

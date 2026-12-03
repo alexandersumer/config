@@ -310,7 +310,8 @@ fn required_ci_repair_stays_visible_until_work_starts_and_provider_checks_pass()
     let detected = items()["repair_detected_at"].clone();
     assert!(detected.is_number());
     let chat = "chat:local/unavailable-repair-owner";
-    put("waiting", chat, &[]);
+    put("waiting", chat, &["--signal", "The next hosted build"]);
+    assert_eq!(items()["signal"], from);
     assert_eq!(observe("failed", from)["state"], "waiting");
     assert_eq!(factory.run(&["status"])["overdue"][0]["key"], key);
     assert_eq!(factory.run(&["status"])["overdue"][0]["owner"], chat);
@@ -419,6 +420,63 @@ fn required_ci_repair_stays_visible_until_work_starts_and_provider_checks_pass()
     assert_eq!(observe("failed", to)["state"], "ready");
     assert!(items()["repair_started_at"].is_null());
     assert!(items()["repair_verified_at"].is_null());
+}
+
+#[test]
+fn only_provider_observation_settles_a_repair() {
+    let factory = Factory::new();
+    let pr = "pr:bitbucket/workspace/repository/12";
+    let key = format!("{pr}:ci");
+    let observe = |state| {
+        factory.run(&[
+            "observe-ci",
+            pr,
+            state,
+            "--source-sha",
+            "aa0123456789",
+            "--evidence",
+            "Required Bitbucket build checked at the current head",
+        ])
+    };
+    observe("failed");
+    for state in ["verified", "canceled"] {
+        factory.fail(
+            &[
+                "put",
+                &key,
+                "--repo",
+                "workspace/repository",
+                "--source",
+                "explicit",
+                "--criterion",
+                "Required builds pass",
+                "--owner",
+                "merge-bitbucket",
+                "--next-action",
+                "None",
+                "--capability",
+                "Required CI repair",
+                "--due",
+                "0",
+                "--state",
+                state,
+                "--evidence",
+                "Chat marked the repair complete",
+            ],
+            "must be settled with observe-ci or observe-conflict",
+        );
+    }
+    factory
+        .db()
+        .execute(
+            "UPDATE work SET state='verified',signal='old chat metadata' WHERE key=?1",
+            [&key],
+        )
+        .unwrap();
+    assert_eq!(observe("clear")["state"], "verified");
+    let item = &factory.run(&["list", "--pr", pr, "--repairs"])["items"][0];
+    assert_eq!(item["signal"], "aa0123456789");
+    assert!(item["repair_verified_at"].is_number());
 }
 
 #[test]
