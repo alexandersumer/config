@@ -1,21 +1,26 @@
 ---
 name: sitrep
-description: Give a short, evidence-based status update on an active engineering effort. Use when asked for a sitrep, what's done or left, what's blocking closure, or whether there's an action to take or it's time to wait.
+description: Give a short, evidence-based status update on an active engineering effort. Use when asked for a sitrep, what's done or left, what's blocking closure, or whether to act or wait.
 ---
 
-A sitrep should answer what's done, what still needs proof, and what moves the work forward. Do the investigation before compressing the answer.
+## Establish where things stand
 
-## Verify the current state
+- Use the named effort or the active task. Recover the agreed deliverables and completion gates from the request and relevant ticket, plan, or handoff. Ask which effort only if multiple targets are plausible.
+- Check current primary evidence that could change the answer. Use the diff or remote commit for implementation and actual acceptance results for end-to-end proof. Match evidence to the applicable revision, environment, and scenario. Resolve conflicts where possible and name consequential gaps.
+- **Implemented** measures how much of the agreed change exists and is ready for review. Review, merge, and rollout are distinct milestones. State their actual state when it affects delivery.
+- **Proven end to end** measures how much of the agreed acceptance behavior has passed through the real workflow in the required environment. Use passing results. A merge, green CI, or local run counts only for the requirement it directly proves.
+- For each track, divide confirmed progress by the full required scope using comparable items or agreed weights. Include pending, failed, and blocked work in the total. Round partial progress to 1–99%, reserve 100% for complete, and use 0% only when nothing in a known scope qualifies. Say “unknown” when a defensible percentage is unavailable and “out of scope” when the track is excluded.
 
-- Use the named effort or the active task. Recover its agreed scope and completion criteria from the request and the relevant ticket, plan, or handoff. Ask which effort only if context leaves multiple plausible targets.
-- Check the latest primary evidence that can change the answer. Use the diff or remote commit and its checks for implementation, and the actual deployment and acceptance results for end-to-end verification. Match the evidence to the relevant revision, environment, and scenario. Investigate stale or conflicting claims until you can explain the gap or name what you couldn't verify.
-- Account for every remaining completion gate before summarizing. Distinguish work someone can do now from a real dependency or a run that's already in progress. Identify independent work that can move while another gate is blocked. Keep evidence gathering read-only for a status-only request.
+## Find the next move
 
-## Reply in up to four short bullets
+- Choose the action that will do the most to close the work now. Clear the blocker, advance a required step, or move independent work forward while a dependency is pending. Name the exact dependency and who can clear it when known. Wait only when nothing useful can advance, and name the event that should trigger another check.
+- For a status request, use available read-only checks to settle open facts. When the user has authorized delivery work, take useful in-scope actions and verify the result before reporting. Bring the user only the decisions, access, and actions that actually require them.
 
-- **Code** — Give implementation progress, what's ready, and any remaining code, review, or merge step that matters.
-- **E2E** — Give end-to-end verification progress, where it was verified when that matters, and what still needs proof. A merge, green CI, or a local run only proves its own scope.
-- **Blocked** — Name the dependency that prevents progress and who can clear it, if known. Omit this bullet when there is no blocker.
-- **To close** — Lead with the next concrete action and who owns it, if known. If waiting is the only useful move, say what event to wait for and what to verify afterward. Call it done only when every required gate has evidence.
+## Reply in exactly four bullets
 
-Show Code and E2E separately for engineering delivery, including when a track is unverified or out of scope. Use percentages when the scoped denominator is clear and the items are comparable. A count such as “3 of 4 checks passed” is often clearer. If scope or evidence is incomplete, name the gap without guessing. Use plain language, skip the preamble, and link the one or two sources that help the reader act or verify a consequential claim.
+- **Implemented <percent or status>.** <What is built and its delivery state if relevant.>
+- **Proven end to end <percent or status>.** <What worked and where it was verified.>
+- **Still needed.** <The outstanding requirements and any blocker, or “Nothing.”>
+- **Next move.** <Concrete action and owner, the event to wait for, or “Done” if all required gates passed.>
+
+Keep the labels and order. Use one short sentence after each label and at most 80 words total. Use plain language. Skip em dashes, headings, preamble, nested bullets, and sign-off. Put each fact where it helps most and say it once. Add up to two source links at the ends of the relevant bullets when they help someone act or verify the result.
