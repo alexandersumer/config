@@ -4,9 +4,11 @@ Discover the browser controls exposed to this chat, including deferred tools. Wo
 
 ## Identify the requested profile
 
-Match a live Chrome extension using the tool's profile label or a user selection that identifies the profile. If the label is absent, match its extension instance ID against a verified binding from this host. If this chat has no verified binding and can read local files, read `~/.config/browser-use/chrome-profiles.json` before asking. The optional file maps profile names to verified extension instance IDs. Require a unique match. An explicit conflicting label rules out the saved binding. A lone unlabeled extension proves connectivity only.
+Use a unique live profile label or a browser or tab the user identified as that profile. A confirmation in chat counts if the named window or tab identifies one live extension. Otherwise, check `~/.config/browser-use/chrome-profiles.json` before asking. Match the requested profile's saved extension instance ID against the live inventory, including unlabeled entries. Require a unique match. A conflicting live label rules out the candidate. Bind the verified extension using the documented selector and current IDs, then continue.
 
-Bind the verified extension using the documented selector and current inventory. Use the current browser and tab IDs. A user mention is unnecessary when the profile can already be identified.
+If Chrome is connected and the profile is still ambiguous, explain what is unverified and ask once for a tab mention or confirmation of a specific visible window or tab. A lone unlabeled extension establishes connectivity only. A reinstall can leave the saved ID stale.
+
+When a live label or the user's identification verifies a new instance ID, save it under the profile name in that local JSON file for later chats. Update it atomically, preserve other profiles, and refuse to assign the same ID to two profiles. If saving is unavailable, continue with the verified instance in this chat and report that the mapping could not be saved.
 
 ## Open and complete the task
 
@@ -18,7 +20,7 @@ Check the signed-in account separately. Use the live page to perform and verify 
 
 - **Stale, missing, or busy tab.** Keep the verified browser binding. Find your current task tab or open the target in a fresh tab in that profile. An empty tab list is normal after cleanup. Ask for help with a busy tab only if the task needs state unique to that tab.
 - **Tab creation or navigation timeout.** Check live inventory for the attempted tab before retrying. Reuse it if it opened. Follow the tool's troubleshooting guidance and use a bounded longer timeout if supported and justified by observed latency.
-- **Missing extension or disconnect.** Refresh discovery once, following first-call instructions if the tool reset. If the verified extension returns, bind its current ID and use fresh tab state. If it stays absent, report the missing extension and use the host's documented connection recovery. If the profile is ambiguous, ask for a browser or tab selection that identifies it.
+- **Missing extension or disconnect.** Refresh discovery once, following first-call instructions if the tool reset. If Chrome returns, identify the profile using the steps above and use fresh tab state. If the extension stays absent, report the missing extension and use the host's documented connection recovery.
 - **Chrome session-rule limit.** If a new tab fails, use an idle tab you already control for this task and navigate it to the target. Preserve tabs with unsaved work and user-owned tabs. Use an authenticated provider API or CLI if it supports the action. Retry tab creation only after evidence that capacity has changed.
 
 ## Manual action
