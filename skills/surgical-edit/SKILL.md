@@ -3,10 +3,6 @@ name: surgical-edit
 description: Implement a requested code change without a formal plan. Use when the user asks to edit, tweak, add, remove, rename, or adjust behavior and the work should be completed directly.
 ---
 
-## Proof policy
-
-Reuse proof only when it is visible, same-scope, after the last relevant edit, and not invalidated by touched files, config, dependencies, fixtures, generated output, runtime state, or environment. Otherwise run the narrowest check that proves the claim, artifact, or behavior; broaden only when risk or policy requires it. Final reports must separate reused proof, new commands, and checks not run.
-
 Apply `$ARGUMENTS`, else the conversation request, else the obvious requested change from the current branch/worktree context.
 
 Resolve the target from the request, referenced files, and current diff. Read callers, tests, or sibling patterns only as needed to settle implementation details. Ask one precise question only if a material ambiguity remains; continue independent work while awaiting the answer.
@@ -17,11 +13,6 @@ A complete edit may include production code, wiring, fixtures, tests, docs, or c
 
 Fix the root cause. A requested behavior change may intentionally replace existing behavior or a local convention. Follow clear user intent; pause only the affected work when a conflict leaves the intended outcome ambiguous or the action requires authorization not already provided.
 
-Validate through the proof policy. Add or update a targeted check when the repo has an appropriate seam and the change would otherwise be unproven. Do not claim fixed, complete, ready, or passing without fresh or validly reused proof.
+Run the narrowest check that proves the change, or reuse visible evidence from after the last relevant edit when it covers the same scope and the inputs are unchanged. Broaden only when risk or repository policy calls for it. Add a targeted check if the change would otherwise be unproven and the repo has a suitable seam.
 
-Final:
-- Intent: `<requested behavior>`
-- Changed: `<files>`
-- Proof: `<observable behavior or regression covered>`
-- Checks: `<command -> result>`, `reused — <prior proof and why still valid>`, or `not run — <reason>`
-- Remaining: `<none or exact blocker>`
+Report the change, decisive evidence (including whether it was run or reused), and any material check gap or blocker.

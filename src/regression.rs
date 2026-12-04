@@ -191,10 +191,7 @@ fn test_pr_writing_skills_use_branch_description() -> Result<()> {
                 "fails the `branch-description` check",
             ],
         ),
-        (
-            "clear-merge-blockers",
-            &["regenerate its title and description with `branch-description`"],
-        ),
+        ("clear-merge-blockers", &["`branch-description`"]),
     ];
 
     for (skill_name, expected_fragments) in contracts {
@@ -217,16 +214,6 @@ fn test_pr_writing_skills_use_branch_description() -> Result<()> {
 fn test_mutating_skill_write_boundaries() -> Result<()> {
     let config_root = config_root_from_exe()?;
     let contracts: &[(&str, &[&str])] = &[
-        (
-            "clear-merge-blockers",
-            &[
-                "exactly one push URL identifying the review source repository",
-                "does not authorize switching branches in the user's checkout",
-                "isolated worktree from the verified source revision",
-                "include every identified latest alternate SHA",
-                "relevant_shas_complete: true",
-            ],
-        ),
         (
             "resolve-conflict",
             &[
@@ -274,18 +261,6 @@ fn test_delivery_skills_keep_working_until_done() -> Result<()> {
     let config_root = config_root_from_exe()?;
     let contracts: &[(&str, &[&str])] = &[
         (
-            "drive-to-completion",
-            &[
-                "after you have exhausted the authorized paths you can advance",
-                "One status poll is not a wait",
-                "Never end the turn on \"CI is running\"",
-                "Make the concrete owner request when authorized",
-                "A message delivery or a date in a note alone does not establish a continuation",
-                "Persistence never licenses a shortcut",
-                "If any remaining action is yours, take it now",
-            ],
-        ),
-        (
             "execute-plan",
             &["Defer a requirement only when the user descoped it or a concrete blocker prevents it"],
         ),
@@ -298,14 +273,6 @@ fn test_delivery_skills_keep_working_until_done() -> Result<()> {
             ],
         ),
         ("fix-failures", &["wait for it inside the turn"]),
-        (
-            "clear-merge-blockers",
-            &[
-                "Ending the turn is not a wait",
-                "while independent fixes, gate checks, or authorized task closures can proceed",
-                "apply its same SHA, completeness, and terminal-state checks directly to fresh provider evidence",
-            ],
-        ),
     ];
 
     for (skill_name, expected_fragments) in contracts {

@@ -3,10 +3,6 @@ name: e2e-live-check
 description: Perform live end-to-end QA through a real running system without writing automated tests or running CI/test lanes. Use for one-off runtime verification; use e2e-automated-tests for durable automated coverage.
 ---
 
-## Proof policy
-
-Reuse proof only when it is visible, same-scope, after the last relevant edit, and not invalidated by touched files, config, dependencies, fixtures, generated output, runtime state, or environment. Otherwise run the narrowest check that proves the claim, artifact, or behavior; broaden only when risk or policy requires it. Final reports must separate reused proof, new commands, and checks not run.
-
 Operate `$ARGUMENTS` or the current effective diff through a real running system. Produce runtime evidence without writing automated tests or running CI/test lanes. For durable automated coverage, use `e2e-automated-tests`.
 
 ## Choose the route
@@ -17,11 +13,11 @@ Use the client surface that matches the behavior: browser for UI, CLI for operat
 
 Prefer an already-running correct local system, then a repo-supported local real stack. Use dev/staging only when local cannot reproduce the relevant deployed behavior, such as auth, networking, image wiring, or scheduling. Production access requires explicit authorization already present in the task or obtained for the exact action. Shared-resource mutations need a bounded target and cleanup or rollback; do not touch unrelated resources.
 
-Use bounded help/version/status calls for discovery. Before starting the route, briefly state the behavior, public boundary, environment and decisive sources, expected outcome, highest-risk edge probe, cleanup, and material unknowns or missing authorization. This is not a second approval step for work already authorized.
+Use bounded help/version/status calls. For a run that mutates shared state, identify the target, expected effect, and cleanup or rollback before acting. Start routine authorized checks directly.
 
 ## Operate and verify
 
-1. Start or connect using the verified route. Track process IDs, ports, URLs, created resources, and log locations needed for cleanup.
+1. Start or connect using the verified route. Record the actual environment and deployed revision when relevant, and track resources and processes for cleanup.
 2. Prove readiness with a probe of the changed path; a process start or unrelated healthcheck is insufficient. Avoid broad sleeps.
 3. Drive the main user/operator scenario through the public boundary and capture its observable outcome: response, file/database/object state, emitted event, UI snapshot, log, or protocol transcript.
 4. When safe, exercise the highest-risk edge or negative case from the changed behavior through the same boundary. Explain meaningful omissions rather than claiming exhaustive coverage.
@@ -38,4 +34,4 @@ Repair in-scope setup problems from logs, readiness, and config. Use `auth-prefl
 
 ## Finish
 
-Completion requires the real boundary and environment, readiness, observed main and selected edge outcomes, applicable post-operation checks, and cleanup. Report the route and decisive sources, commands and outcomes, new or reused evidence, edge omissions, artifacts, fixes, cleanup, and exact remaining blockers, proportional to the work and limited to the checked behavior.
+Report the public route, environment and revision where relevant, decisive observations, and any material coverage gap. Include cleanup or remaining state if the run created resources, and identify reused evidence when it supports the result.
