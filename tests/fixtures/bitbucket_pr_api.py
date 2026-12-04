@@ -19,7 +19,6 @@ me = {"uuid": "{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}"}
 other = {"uuid": "{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}"}
 approved = {2}
 truncated_page = False
-snapshot_reads = {}
 limits = set()
 cooldown = 0
 overlap_proven = threading.Event()
@@ -192,48 +191,6 @@ class Api(http.server.BaseHTTPRequestHandler):
                 if mode == "discover_review_requests_bad_page":
                     next_page = origin + "/2.0/user/workspaces?page=2"
                 return self.respond(200, {"values": [first], "next": next_page})
-        if mode == "ready_review_requests" and self.command == "GET":
-            if path == "/2.0/user/workspaces":
-                return self.respond(200, {"values": [{"workspace": {"slug": "team"}}]})
-            if path.startswith("/2.0/workspaces/team/pullrequests/"):
-                return self.respond(200, {"values": [
-                    dict(id=pr, state="OPEN", title=f"Review candidate {pr}", queued=False,
-                         author=me, destination={"repository": {"full_name": "team/one"}})
-                    for pr in (1, 2)
-                ]})
-            if path == "/2.0/repositories/team/one/effective-default-reviewers":
-                return self.respond(200, {"values": [{"user": other}]})
-            merge_checks = re.fullmatch(base + r"team/one/pullrequests/(\d+)/mergeability/checks", path)
-            if merge_checks:
-                pr = int(merge_checks[1])
-                if pr == 7:
-                    return self.respond(429, {}, 300)
-                if pr in {3, 4, 8, 10, 11}:
-                    return self.respond(409, {})
-                approval = dict(type="standard_merge_check", status="PASSED" if pr == 2 else "FAILED",
-                                required=True, blocking=pr != 2,
-                                check={"kind": "minimum_default_reviewer_approvals"})
-                build = (dict(type="standard_merge_check", status="FAILED", required=True, blocking=True,
-                              check={"kind": "failed_builds"}) if pr == 5 else
-                         dict(type="standard_merge_check", status="PASSED", required=True, blocking=False,
-                              check={"kind": "minimum_successful_builds"}, observed={"successful_build_count": 2}))
-                return self.respond(200, {"values": [
-                    approval, build, dict(type="git_mergeability_check", status="PASSED", required=True, blocking=False),
-                    dict(type="custom_on_merge_check", status="PENDING", required=True, blocking=False),
-                ]})
-            match = re.fullmatch(base + r"team/one/pullrequests/(\d+)", path)
-            if match:
-                pr = int(match[1])
-                snapshot_reads[pr] = snapshot_reads.get(pr, 0) + 1
-                revision = "bbbbbbbbbbbb" if pr == 6 and snapshot_reads[pr] > 1 else "aaaaaaaaaaaa"
-                return self.respond(200, dict(
-                    id=pr, state="OPEN", title=f"Review candidate {pr}", queued=pr == 4, draft=pr == 10,
-                    description="**Merge hold:** Wait for activation owner" if pr == 3 else "",
-                    author=me, reviewers=[{11: me, 12: {"uuid": "bot"}}.get(pr, other)],
-                    participants=[{"user": other, "approved": True}] if pr in {1, 2} else [],
-                    source={"commit": {"hash": revision}},
-                    destination={"commit": {"hash": "dddddddddddd"}},
-                ))
         route = re.fullmatch(base + r"team/(one|two|unlisted|bad)/pullrequests(?:/(\d+)(/activity|/approve)?)?", path)
         if not route:
             return self.respond(404, {})

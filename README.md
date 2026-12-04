@@ -44,7 +44,7 @@ after any command to see its options.
 | Inspect credential requirements offline | `workctl auth inspect --profile code --json` |
 | Verify work credentials and renew as needed | `workctl auth preflight` |
 | Check code credentials, then run a command | `workctl auth exec --profile code -- bb pr list` |
-| Print a paste-ready batch of Bitbucket PRs waiting for approval | `workctl pull-request print-review-request --ready` |
+| Print a paste-ready review request for open Bitbucket PRs | `workctl pull-request print-review-request` |
 | Check CLI prerequisites | `workctl doctor` |
 
 Replace `~/src` with a repository or workspace directory. With no path, Git

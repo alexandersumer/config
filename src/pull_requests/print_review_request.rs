@@ -1,5 +1,3 @@
-mod ready;
-
 use super::{check_curl, pull_request_url, repository, valid_slug, Client, User, API};
 use crate::{presentation, runtime};
 use serde::Deserialize;
@@ -15,9 +13,6 @@ pub(crate) struct Options {
     /// Bitbucket pull request URLs or WORKSPACE/REPOSITORY#ID references (default: all open PRs you authored, except drafts and queued merges)
     #[arg(value_name = "PULL_REQUEST", value_parser = pull_request)]
     pull_requests: Vec<Reference>,
-    /// Print only green PRs you authored whose remaining blocker is approval
-    #[arg(long)]
-    ready: bool,
     /// Allow silent OAuth refresh without browser login
     #[arg(long)]
     non_interactive: bool,
@@ -53,7 +48,7 @@ pub(super) fn pull_request(value: &str) -> Result<Reference, String> {
     Ok(Reference { repository, id })
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize)]
 struct Details {
     id: u64,
     state: String,
@@ -288,12 +283,9 @@ fn workspace_candidates(
     Ok(candidates)
 }
 
-fn build_message(options: Options) -> Result<Batch, String> {
+fn build_message(options: Options) -> Result<String, String> {
     check_curl()?;
     let client = Client::connect(options.non_interactive, false)?;
-    if options.ready {
-        return ready::batch(&client, options.pull_requests);
-    }
     let mut message = String::new();
     if options.pull_requests.is_empty() {
         for (reference, title) in authored(&client)? {
@@ -302,24 +294,14 @@ fn build_message(options: Options) -> Result<Batch, String> {
     } else {
         append_selected(&client, &options.pull_requests, &mut message)?;
     }
-    let message = if message.is_empty() {
+    Ok(if message.is_empty() {
         "No open pull requests available for review.".into()
     } else {
         format!("Could someone please review these?{message}")
-    };
-    Ok(Batch {
-        message: Some(message),
-        warnings: Vec::new(),
     })
 }
 
-struct Batch {
-    message: Option<String>,
-    warnings: Vec<String>,
-}
-
 pub(crate) fn run(options: Options, json_output: bool) -> u8 {
-    let ready = options.ready;
     let outcome = (|| {
         let _signals =
             runtime::Signals::install().map_err(|_| "Cannot install cancellation handlers")?;
@@ -333,47 +315,30 @@ pub(crate) fn run(options: Options, json_output: bool) -> u8 {
     let (status, code) = match &outcome {
         _ if runtime::interrupted() => ("interrupted", 130),
         Err(_) => ("failed", 1),
-        Ok(batch) if !batch.warnings.is_empty() => ("partial", 1),
         Ok(_) => ("completed", 0),
     };
     if json_output {
-        let (batch, error) = match outcome {
-            Ok(batch) => (batch, None),
-            Err(error) => (
-                Batch {
-                    message: None,
-                    warnings: Vec::new(),
-                },
-                Some(error),
-            ),
+        let (message, error) = match outcome {
+            Ok(message) => (Some(message), None),
+            Err(error) => (None, Some(error)),
         };
-        let mut payload = json!({
+        return code.max(presentation::json(&json!({
             "schema_version": 1,
             "operation": "pr.print-review-request",
             "status": status,
-            "message": batch.message,
+            "message": message,
             "error": error,
-        });
-        if ready {
-            payload["warnings"] = json!(batch.warnings);
-        }
-        return code.max(presentation::json(&payload));
+        })));
     }
 
     match outcome {
-        Ok(batch) => {
-            let mut stderr = std::io::stderr().lock();
-            for warning in batch.warnings {
-                let _ = writeln!(stderr, "{}", presentation::safe_text(&warning));
-            }
-            if let Some(message) = batch.message {
-                return code.max(u8::from({
-                    let mut stdout = io::stdout().lock();
-                    writeln!(stdout, "{message}")
-                        .and_then(|_| stdout.flush())
-                        .is_err()
-                }));
-            }
+        Ok(message) => {
+            let mut stdout = io::stdout().lock();
+            return code.max(u8::from(
+                writeln!(stdout, "{message}")
+                    .and_then(|_| stdout.flush())
+                    .is_err(),
+            ));
         }
         Err(error) => {
             let _ = writeln!(io::stderr().lock(), "{}", presentation::safe_text(&error));

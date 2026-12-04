@@ -57,7 +57,7 @@ and functions and refreshes command hashes when loaded.
 | `workctl auth preflight` | Verify credentials and renew those that need it |
 | `workctl auth inspect --profile code` | Resolve credential requirements without provider calls |
 | `workctl auth exec -- COMMAND` | Run preflight, then launch a command |
-| `workctl pull-request print-review-request [PULL_REQUEST ...]` | Print open Bitbucket PRs or use `--ready` for a verified approval batch |
+| `workctl pull-request print-review-request [PULL_REQUEST ...]` | Print a copyable review request for open Bitbucket PRs |
 | `workctl pull-request read` | Read the active Bitbucket identity, open PRs, or exact PR evidence with native OAuth |
 | `workctl pull-request approve --author-team TEAM_ID WORKSPACE/REPOSITORY ...` | Approve open Bitbucket Cloud pull requests assigned to you in the specified repositories |
 | `workctl git reset [PATH ...]` | Reset primary checkouts to a verified remote branch |
@@ -140,31 +140,9 @@ credential ownership, custom profiles, and failure handling.
 
 ### Print a review request
 
-For a copyable approval batch on demand:
-
-```sh
-workctl pull-request print-review-request --ready
-workctl pull-request print-review-request --ready 'workspace/repo#123'
-```
-
-This mode reads Bitbucket merge checks using your existing `bb` OAuth session.
-It includes your current, open PRs with assigned review
-routing, a passing required build check, and standard approval as the only
-actionable gate. When Bitbucket requires a default reviewer, at least one
-effective default reviewer must be assigned. Drafts, queued PRs, explicit
-holds, blockers other than approval, and PRs whose approvals already qualify
-stay out of the batch. A check that only runs on merge can still be pending.
-
-A verified empty batch prints nothing. Incomplete reads or a changed PR go to
-stderr, or to `warnings` in JSON, with exit 1 and any verified message kept
-separate. With JSON an empty batch has a null `message`. Refresh before asking
-again and send the batch yourself or approve the exact message and destination
-for an agent send. Workctl never posts to Slack.
-
-For the open PR inventory:
-
 ```sh
 workctl pull-request print-review-request
+workctl pull-request print-review-request 'workspace/repo#123'
 ```
 
 With no arguments, the command finds open Bitbucket Cloud pull requests authored
@@ -173,7 +151,7 @@ concurrently and shares one rate-limit cooldown. To select specific pull
 requests, pass their Bitbucket Cloud URLs or quoted `WORKSPACE/REPOSITORY#ID`
 references in the order you want them printed.
 
-Both modes skip pull requests already in the merge queue, even when Bitbucket
+The command skips pull requests already in the merge queue, even when Bitbucket
 still reports them as open. Discovery also skips drafts. If none are eligible,
 the command prints `No open pull requests available for review.`
 
