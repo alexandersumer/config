@@ -9,7 +9,12 @@ description: Give a short, evidence-based status update on an active engineering
 - Check current primary evidence that could change the answer. Use the diff or remote commit for implementation and actual acceptance results for end-to-end proof. Match evidence to the applicable revision, environment, and scenario. Resolve conflicts where possible and name consequential gaps.
 - **Implemented** measures how much of the agreed change exists and is ready for review. Review, merge, and rollout are distinct milestones. State their actual state when it affects delivery.
 - **Proven end to end** measures how much of the agreed acceptance behavior has passed through the real workflow in the required environment. Use passing results. A merge, green CI, or local run counts only for the requirement it directly proves.
-- For each track, divide confirmed progress by the full required scope using comparable items or agreed weights. Include pending, failed, and blocked work in the total. Round partial progress to 1–99%, reserve 100% for complete, and use 0% only when nothing in a known scope qualifies. Say “unknown” when a defensible percentage is unavailable and “out of scope” when the track is excluded.
+
+## Put a percentage on both tracks
+
+- Recover the full scope before calculating. Divide confirmed completed items by all required items, including pending, failed, blocked, and unverified work. Count comparable items or use agreed weights. For end-to-end proof, count only confirmed passing acceptance checks. Sample size, elapsed time, and rollout coverage alone cannot establish acceptance progress.
+- Use a whole percentage when the full scope and counting basis are known. Keep rounded partial progress between 1% and 99%. When scope or weighting is uncertain, use the narrowest percentage range the evidence supports and name the gap. Use 0–100% only when neither bound can be tightened. For a track explicitly outside the agreed scope, use “100% (nothing required)” to show it has no open requirements.
+- Before replying, check both labels for a numeric percentage or range. Replace vague progress phrases such as “in part” with the supported figure. Give the basis briefly when it helps, such as “3 of 4 staging checks passed.”
 
 ## Find the next move
 
@@ -18,8 +23,8 @@ description: Give a short, evidence-based status update on an active engineering
 
 ## Reply in exactly four bullets
 
-- **Implemented <percent or status>.** <What is built and its delivery state if relevant.>
-- **Proven end to end <percent or status>.** <What worked and where it was verified.>
+- **Implemented <percentage or percentage range>.** <What is built and its delivery state if relevant.>
+- **Proven end to end <percentage or percentage range>.** <What worked and where it was verified.>
 - **Still needed.** <The outstanding requirements and any blocker, or “Nothing.”>
 - **Next move.** <Concrete action and owner, the event to wait for, or “Done” if all required gates passed.>
 
