@@ -56,6 +56,7 @@ const REQUIRED_CUSTOM_SKILL_NAMES: &[&str] = &[
     "resolve-conflict",
     "review-deep",
     "review-solo",
+    "sitrep",
     "strengthen-tests",
     "surgical-edit",
     "sync-main",
